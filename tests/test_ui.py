@@ -1,0 +1,757 @@
+"""Clicks through the real window with a virtual clock and a fake Task Scheduler. test_scales.py looks at the sizes."""
+
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from qt_driver import Driver
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+import engine
+import theme
+import toast
+import windows
+from conftest import at, exclusive_handle
+from test_engine import excel, rows
+from widgets import Combo, ResultRow
+
+SRC = Path(__file__).parent.parent / "src"
+
+
+@pytest.fixture
+def driver(world, monkeypatch):
+    d = Driver(world, monkeypatch.setattr)
+    yield d
+    d.close()
+
+
+CONDITIONS, NAMES, SINCE = "문제 판정 조건", "파일 이름과 종류", "점검 구간"
+ONE_OFF = "한 번만 생성된 파일로 보입니다"
+
+
+def test_first_time_user_makes_a_rule_and_turns_checking_on(driver, world):
+    path = world.write("매출 보고서_2026-01-13.xlsx", excel(120), at("08:42", 13))
+    world.write("매출 보고서_2026-01-12.xlsx", excel(118), at("08:41", 12))
+    world.time = at("12:00", 13)
+    first = driver.all_text()
+    assert "Windows 알림으로 알립니다." in first and "점검할 수 있는 파일" in first and "계약서_최종.docx" in first
+    assert "파일을 읽기만 하며 외부로 전송하지 않습니다." in first and "목록" not in driver.texts()
+    assert not driver.app.switch.isVisible(), "nothing to switch on yet"
+    assert not driver.app.bar.isVisible(), "nothing to scroll"
+    driver.look("첫 화면")
+
+    driver.example(path)
+    app = driver.app
+    assert "120행, 열: 날짜, 거래처, 매출" in driver.texts() and ONE_OFF not in driver.texts()
+    assert str(world.folder) in driver.texts()
+    assert all(d.isChecked() for d in app.days) and (app.hour.currentText(), app.minute.currentText()) == ("09", "00")
+    assert "첫 마감" in driver.texts() and "내일 09:00" in driver.texts()
+    assert "최근 생성 기록" in driver.texts() and "1월 12일 (월) 08:41" in driver.texts()
+    assert "최근 08:40쯤 생성됐습니다." in driver.all_text() and "매출 보고서, 파일 2개" in driver.texts()
+    assert "행보다 적으면 문제로 표시" not in driver.all_text(), "settings with a good default stay folded"
+    driver.look("마감 설정")
+    driver.press("다음")
+
+    assert "매일 09:00까지 새 파일이 있는지 점검합니다." in driver.texts() and "통과" in driver.texts()
+    assert "자동 점검을 켜시겠습니까?" in driver.texts() and "PC가 꺼져 있으면" in driver.all_text()
+    driver.look("저장 전 확인")
+    assert driver.tasks == {}, "nothing may be registered before the user says so"
+    driver.press("저장 후 자동 점검 켜기")
+    assert driver.tasks == {"시험용": []} and driver.app.switch.isChecked()
+    assert "'매출 보고서' 규칙을 저장했습니다." in driver.texts() and "첫 마감 전" in driver.texts()
+    assert "첫 마감 대기 중" in driver.texts() and "내일 09:00 마감 예정" in driver.texts()
+    driver.look("저장 직후 목록")
+
+    world.write("매출 보고서_2026-01-14.xlsx", excel(121), at("08:42"))
+    world.time = at("08:45")
+    driver.press("지금 점검")
+    assert "모두 정상" in driver.texts() and "정상 1건" in driver.texts()
+    assert "08:42 생성, 121행: 매출 보고서_2026-01-14.xlsx" in driver.texts()
+    assert "점검한 조건" not in driver.all_text()
+    driver.press("매출 보고서")  # the line opens
+    text = driver.all_text()
+    assert "점검한 조건: 새 파일, 빈 파일 아님" in text and "최근 점검: 08:45 (09:00 마감)" in text
+    assert "다음 마감: 1월 15일 (목) 09:00" in text and driver.find("폴더 열기") and driver.find("수정")
+    driver.look("펼친 줄")
+    driver.press("자동 점검 켜짐")  # the switch, off without a question
+    assert driver.tasks == {} and "자동 점검을 켜야 점검이 시작됩니다. 켠 뒤에는 창을 닫아도 됩니다." in driver.texts()
+    assert "점검한 조건" in driver.all_text(), "the opened line stays open"
+
+
+def test_saving_without_automatic_checking_leaves_it_off(driver, world):
+    path = world.write("매출_1.csv", rows(5), at("08:42", 13))
+    driver.example(path)
+    driver.press("계속 진행")
+    driver.press("저장만 하기")
+    assert len(world.store.rules()) == 1 and driver.tasks == {}
+    assert driver.texts().count("자동 점검 꺼짐") == 2 and "점검 기록 없음" in driver.texts()
+    assert "다음 마감 없음" in driver.texts()
+    driver.look("자동 점검을 켜지 않은 목록")
+    driver.press("자동 점검 켜기")
+    assert driver.tasks == {"시험용": []} and driver.app.switch.isChecked()
+
+
+def test_a_failure_to_turn_on_keeps_the_rule_and_shows_off(driver, world, monkeypatch):
+    def refuse(name, args):
+        raise OSError("거부됨")
+    monkeypatch.setattr(windows, "enable_task", refuse)
+    driver.example(world.write("매출_1.csv", rows(5), at("08:42", 13)))
+    driver.press("계속 진행")
+    driver.app.save(True)
+    until = time.monotonic() + 10
+    while not driver.errors and time.monotonic() < until:
+        driver.qt.processEvents()
+        time.sleep(0.01)
+    assert "거부됨" in str(driver.errors.pop()[1])
+    driver.settle()
+    assert len(world.store.rules()) == 1 and "자동 점검 꺼짐" in driver.texts() and not driver.app.switch.isChecked()
+
+
+def test_the_start_menu_shortcut_comes_and_goes_with_checking(driver, world, tmp_path, monkeypatch):
+    menu = tmp_path / "시작 메뉴"
+    menu.mkdir()
+    driver.app.auto.shortcut = shortcut = toast.Shortcut(str(menu), "ResultChecker.Test")
+    path = world.write("매출_20260113.csv", rows(5), at("08:42", 13))
+    driver.example(path)
+    driver.press("계속 진행")
+    assert "시작 메뉴에 \"결과 확인 도구\"를 추가합니다." in driver.all_text() and not os.listdir(menu)
+    driver.press("저장 후 자동 점검 켜기")
+    assert os.listdir(menu) == ["결과 확인 도구.lnk"]
+    assert "규칙을 저장했습니다. 시작 메뉴에 \"결과 확인 도구\"를 추가했습니다." in driver.all_text()
+    driver.look("바로 가기 안내")
+    driver.press("자동 점검 켜짐")
+    assert os.listdir(menu) == [] and "추가했습니다" not in driver.all_text()
+
+    def refuse(*_):
+        raise OSError("no")
+    monkeypatch.setattr(toast, "write", refuse)
+    driver.press("자동 점검 켜기")
+    assert driver.app.auto.on and os.listdir(menu) == [], "checking goes on without the shortcut"
+    monkeypatch.undo()
+    assert toast.read(shortcut) is None
+
+
+def test_a_missing_shortcut_is_made_when_the_window_opens(driver, world, tmp_path):
+    import ui
+    shortcut = toast.Shortcut(str(tmp_path), "ResultChecker.Test")
+    for on in (False, True):
+        driver.close()
+        if on:
+            driver.tasks["시험용"] = []
+        driver.app = ui.App(str(world.folder.parent / "data"), "시험용", [], world, shortcut)
+        driver.app.show()
+        driver.settle()
+        assert (toast.read(shortcut) is not None) == on == ("추가했습니다" in driver.all_text())
+
+
+def test_switching_outside_the_window_is_noticed(driver, world):
+    driver.example(world.write("매출_1.csv", rows(5), at("08:42", 13)))
+    driver.press("계속 진행")
+    driver.tasks["시험용"] = []
+    driver.settle(0.5)
+    assert "자동 점검이 켜져 있습니다." in driver.all_text() and "자동 점검을 켜시겠습니까?" not in driver.texts()
+    driver.press("저장")
+    assert "자동 점검 켜짐" in driver.texts()
+    driver.tasks.clear()
+    driver.settle(0.5)
+    assert "자동 점검 꺼짐" in driver.texts()
+    world.store.set("last_check", at("09:00", 12).isoformat())  # long ago, before it was switched off
+    driver.tasks["시험용"] = []
+    driver.settle(0.5)
+    assert "자동 점검 켜짐" in driver.texts() and "자동 점검 중단됨" not in driver.texts()
+
+
+def test_one_off_file_is_pointed_out_but_can_be_used(driver, world):
+    path = world.write("거래처 목록.xlsx", excel(3), at("08:42", 13))
+    driver.example(path)
+    assert ONE_OFF in driver.texts() and "\"문제 있음\"으로 표시됩니다" in driver.all_text()
+    assert "1월 13일 (화) 08:42 (1회)" in driver.texts()
+    driver.look("한 번만 만들어진 파일")
+    driver.click(driver.app.days[6])
+    driver.app.hour.setCurrentText("10")
+    other = world.write("매출_2026-01-13.csv", rows(5), at("08:42", 13))
+    world.write("매출_2026-01-12.csv", rows(4), at("08:42", 12))
+    driver.example(other)
+    assert ONE_OFF not in driver.texts() and driver.find("다음")
+    assert driver.app.hour.currentText() == "10" and not driver.app.days[6].isChecked(), "answers stay when the file changes"
+    driver.example(path)
+    driver.press("계속 진행")
+    assert ONE_OFF in driver.all_text()
+    driver.press("저장만 하기")
+    [rule] = world.store.rules()
+    assert rule.example == str(path) and rule.time == "10:00" and rule.days == [0, 1, 2, 3, 4, 5]
+
+
+def test_every_day_and_weekdays(driver, world):
+    driver.example(world.write("매출_1.csv", rows(5), at("08:42", 13)))
+    driver.press("평일만")
+    assert [d.isChecked() for d in driver.app.days] == [True] * 5 + [False] * 2
+    driver.press("매일")
+    assert all(d.isChecked() for d in driver.app.days)
+
+
+def test_going_back_to_the_first_page_keeps_the_answers(driver, world):
+    path = world.write("매출_1.csv", rows(5), at("08:42", 13))
+    driver.example(path)
+    driver.press("평일만")
+    driver.press("이전")
+    assert "AI 봇 결과 파일 점검" in driver.texts()
+    driver.example(path)
+    assert not driver.app.days[6].isChecked()
+
+
+def test_folded_settings_are_kept(driver, world):
+    path = world.write("매출 보고서_2026-01-13.xlsx", excel(120), at("08:42", 13))
+    world.write("매출 보고서_2026-01-12.xlsx", excel(118), at("08:41", 12))
+    world.time = at("12:00", 13)
+    driver.example(path)
+    app = driver.app
+    driver.press(NAMES)
+    assert app.pattern.text() == "매출 보고서_*.xlsx" and app.kind.currentText() == "엑셀" and app.name.text() == "매출 보고서"
+    assert "이름 조건에 맞는 파일 2개" in driver.texts() and app.found.count() == 2 and app.sheet.isVisible()
+    driver.press(CONDITIONS)
+    assert app.vars["check_new"].isChecked() and app.vars["check_nonempty"].isChecked()
+    assert not app.vars["min_rows"].isChecked() and app.min_rows.text() == "120"
+    assert app.boxes["columns"].toPlainText().split() == ["날짜", "거래처", "매출"]
+    assert app.boxes["banned"].toPlainText() == "" and not app.vars["banned"].isChecked()
+    assert app.vars["bot_errors"].isChecked() and "AI 봇 오류 문구 점검" in driver.texts()
+    driver.press("행 수가")
+    app.min_rows.setText("130")
+    driver.press("필수 열이 하나라도")
+    driver.press("봇이 휴대폰, 메신저")
+    driver.press(SINCE)
+    driver.look("자세한 설정")
+    driver.press("다음")
+    assert "실패" in driver.texts() and "120행으로 최소 130행보다 적습니다." in driver.texts()
+    assert "130행 미만" in driver.all_text() and "선택한 파일의 내용만 점검한 결과입니다." in driver.all_text()
+    driver.look("미리 점검 실패")
+    driver.press("이전")
+    app.min_rows.setText("100")
+    driver.press("다음")
+    assert "통과" in driver.texts()
+    driver.press("다시 점검")
+    assert "통과" in driver.texts()
+    driver.press("저장만 하기")
+    [rule] = world.store.rules()
+    assert rule.push and rule.min_rows == 100 and rule.columns == ["날짜", "거래처", "매출"]
+    driver.press("매출 보고서")
+    assert "도착: 확인 불가" in driver.all_text()
+
+
+def test_change_links_go_to_the_right_part(driver, world):
+    world.write("결과_20260112.csv", rows(4), at("08:50", 12))
+    driver.example(world.write("결과_20260113.csv", rows(5), at("08:50", 13)))
+    for row, field in (("이름", "name"), ("파일", "name"), ("문제 판정 조건", None), ("마감", "days")):
+        driver.press("다음")
+        driver.app.unfolded.clear()
+        driver.click(driver.app.links[row])
+        assert "마감 설정" in driver.texts()
+        focus = driver.app.focusWidget()
+        assert focus is {"name": driver.app.name, None: driver.app.vars["check_new"]}.get(field, driver.app.body)
+
+
+def test_kind_change_keeps_the_other_answers(driver, world):
+    driver.example(world.write("결과_20260113.csv", rows(5), at("08:50", 13)))
+    app = driver.app
+    app.hour.setCurrentText("11")
+    app.kind.setCurrentText("일반 파일")
+    app.kind_changed()
+    driver.settle()
+    assert app.draft.kind == "file" and app.hour.currentText() == "11" and "텍스트 파일" in driver.texts()
+
+
+def test_wheel_over_the_time_does_not_change_it(driver, world):
+    driver.example(world.write("결과_20260113.csv", rows(5), at("08:50", 13)))
+    hour = driver.app.hour
+    spot = QPointF(hour.mapTo(driver.app, hour.rect().center()))
+    QTest.wheelEvent(driver.app.windowHandle(), spot, QPoint(0, -120))
+    driver.settle()
+    assert driver.app.hour.currentText() == "09" and driver.app.scroll.verticalScrollBar().value() > 0
+
+
+def three_states(world):
+    world.rule("정상_*.csv", name="주문 정리 봇", push=True, min_rows=3, columns=["거래처"])
+    world.rule("문제_*.csv", name="아침 매출 보고서를 만드는 이름이 아주 긴 봇입니다 정말로 아주 깁니다")
+    world.rule("깨짐.xlsx", name="재고 엑셀 봇", push=True)
+    world.write("정상_1.csv", rows(120), at("08:42"))
+    world.write("깨짐.xlsx", b"broken", at("08:42"))
+
+
+def test_list_states_stalled_band_edit_and_false_alarm(driver, world):
+    three_states(world)
+    driver.tasks["시험용"] = []
+    world.check(at("09:01"))
+    world.time = at("09:05")
+    driver.settle(0.5)
+    driver.show_list()
+    for state in ("정상", "문제 있음", "확인 불가"):
+        assert state in driver.texts()
+    assert "확인 필요 2건" in driver.texts() and "정상 1건, 마지막 점검 오늘 09:01" in driver.texts()
+    assert "자동 점검 중단됨" not in driver.texts()
+    text = driver.all_text()
+    assert "봇이 실행됐는지 확인하세요." in text and "파일을 직접 열어 확인하세요." in text
+    assert "깨짐.xlsx: 엑셀 파일을 열 수 없습니다. 손상됐거나 암호가 설정되어 있습니다." in driver.texts()
+    assert "다음 마감: 1월 15일 (목) 09:00" in driver.texts() and "다음 마감 내일 09:00" in driver.texts()
+    inks = {w.text(): w.ink for w in driver.visible(driver.Text)}
+    assert (inks["확인 불가"], inks["문제 있음"]) == ("unknown", "bad")
+    [row] = driver.visible(ResultRow)
+    assert row.ink == "ok"
+    driver.look("목록 세 가지 상태")
+
+    driver.press("잘못된 알림으로 표시")
+    assert "문제 있음 (잘못된 알림으로 표시됨)" in driver.texts() and "확인 필요 1건" in driver.texts()
+    assert "같은 알림이 반복되면" in driver.all_text()
+    driver.press("표시 취소")
+    assert "잘못된 알림으로 표시됨" not in driver.all_text() and "확인 필요 2건" in driver.texts()
+
+    world.time = at("09:21")  # 16 minutes after it was switched on
+    driver.show_list()
+    assert "자동 점검 중단됨" in driver.texts() and "이전 점검 결과" in driver.texts()
+    assert "점검이 중단되었습니다" in driver.texts()
+    driver.look("점검 중단 띠")
+    driver.press("알림 설정")
+    assert "방해 금지 설정" in driver.all_text() and "Qt(LGPLv3)" in driver.all_text()
+    driver.look("알림 설정")
+
+    rule = world.store.rules()[0]
+    rule.example = str(world.folder / "정상_1.csv")
+    world.store.save_rule(rule, world.time, [])
+    driver.show_list()
+    driver.press("주문 정리 봇")
+    driver.click(driver.app.findChild(type(driver.app.check_button), f"edit-{rule.id}"))
+    assert ONE_OFF not in driver.texts(), "it has already made a new file"
+    assert "규칙 수정" in driver.texts() and "이전" not in driver.texts()
+    driver.app.name.setText("주문 정리 봇 2")
+    driver.press("다음")
+    driver.press("저장")
+    saved = world.store.rules()[0]
+    assert saved.name == "주문 정리 봇 2" and saved.push and saved.min_rows == 3 and saved.columns == ["거래처"]
+    assert saved.created_at == rule.created_at and saved.schedule_from == rule.schedule_from
+
+
+def test_a_doubtful_name_is_shown_before_anything_else(driver, world):
+    for i in (1, 2, 3):
+        path = world.write(f"x{i}.csv", rows(i), at("08:42", 10 + i))
+    driver.example(path)
+    app = driver.app
+    assert app.pattern.text() == "x3.csv" and app.pattern.isVisible() and app.found.count() == 1
+    assert "파일 이름을 확인하세요" in driver.texts()
+    assert app.pattern.mapTo(app, QPoint(0, 0)).y() < app.days[0].mapTo(app, QPoint(0, 0)).y()
+    driver.look("파일 이름 확인")
+    app.pattern.setText("x*.csv")
+    driver.settle()
+    assert app.found.count() == 3
+    driver.press("다음")
+    assert "1월 11일 (일) 08:42  x1.csv" in driver.texts() and "이름이 맞는 파일" in driver.texts()
+    driver.press("저장만 하기")
+    driver.press("x3")
+    driver.click(app.findChild(type(app.check_button), "edit-1"))
+    assert "파일 이름을 확인하세요" not in driver.texts() and not app.pattern.isVisible()
+    assert app.draft.pattern == "x*.csv", "a saved condition stays as it is"
+
+
+def test_step_3_shows_the_files_and_what_is_not_checked(driver, world):
+    for day in range(1, 14):
+        path = world.write(f"매출_202601{day:02}.csv", rows(day), at("08:42", day))
+    driver.example(path)
+    assert "파일 이름을 확인하세요" not in driver.texts() and not driver.app.pattern.isVisible()
+    driver.press("다음")
+    assert "오늘 08:42  매출_20260113.csv" in driver.texts() and "외 8개" in driver.texts()
+    assert "꺼짐. 행이나 열이 빠져도 알리지 않습니다." in driver.texts()
+    assert "글자 수 한도로 잘린 칸 없음" in driver.all_text() and "$schema" not in driver.all_text()
+    driver.look("저장 전 파일 목록")
+    driver.click(driver.app.links["표 조건"])
+    driver.press("행 수가")
+    driver.press("다음")
+    assert "꺼짐. 행이나 열이 빠져도" not in driver.all_text()
+
+
+def test_a_problem_before_the_deadline_stands_out(driver, world):
+    world.rule("a*.csv", name="정상 봇"), world.rule("b*.csv", name="빈 파일 봇"), world.rule("c*.csv", name="기다리는 봇")
+    world.write("a.csv", rows(5), at("08:30"))
+    world.write("b.csv", b"", at("08:30"))
+    driver.tasks["시험용"] = []
+    world.check(at("08:40"))
+    world.time = at("08:41")
+    driver.settle(0.3)
+    driver.show_list()
+    assert "마감 전 문제 1건" in driver.texts() and "정상 1건, 대기 중 1건, 마지막 점검 오늘 08:40" in driver.texts()
+    assert {w.text(): w.ink for w in driver.visible(driver.Text)}["마감 전, 문제 발견"] == "unknown"
+    assert [row.text() for row in driver.visible(ResultRow)] == ["기다리는 봇", "정상 봇"]
+    assert "아직 확정되지 않았습니다. 오늘 09:00 마감에 판정합니다." in driver.all_text()
+    driver.look("마감 전 문제")
+
+
+def test_a_file_of_another_kind_stands_out(driver, world):
+    world.rule("재고.csv", name="재고 봇")
+    world.write("재고.csv", rows(5), at("08:30"))
+    example = world.write("매출_20260113.csv", rows(1), at("08:00", 13))
+    world.rule("매출_*.csv", name="매출 봇", example=str(example))
+    world.write("매출_환불_20260114.csv", rows(6), at("08:30"))
+    driver.tasks["시험용"] = []
+    world.check(at("08:40"))
+    world.time = at("08:41")
+    driver.settle(0.3)
+    driver.show_list()
+    first, second = driver.visible(ResultRow)
+    assert (first.text(), first.word, first.ink, first.loud) == ("매출 봇", "정상, 파일 이름 확인", "unknown", True)
+    assert first.summary == "다른 종류의 파일일 수 있습니다: 매출_환불_20260114.csv"
+    assert (second.word, second.ink, second.loud) == ("정상", "ok", False)
+    assert driver.texts().count("파일 이름 확인 1건") == 2 and "정상 1건" in driver.texts(), "the title and two groups"
+    assert "정상 1건, 마지막 점검 오늘 08:40" in driver.texts() and "모두 정상" not in driver.all_text()
+    driver.press("매출 봇")
+    assert "이 봇의 파일인지 확인하세요." in driver.all_text()
+    driver.look("다른 종류의 파일")
+
+
+def test_a_bot_that_ran_twice_is_asked_about(driver, world):
+    world.write("백업_20260112_0844.csv", rows(3), at("08:44", 12))
+    world.write("백업_20260113_0915.csv", rows(4), at("09:15", 13))
+    driver.example(world.write("백업_20260113_0829.csv", rows(5), at("08:29", 13)))
+    assert driver.app.pattern.text() == "백업_*.csv" and driver.app.pattern.isVisible() and driver.app.found.count() == 3
+    assert "파일 이름을 확인하세요" in driver.texts()
+
+
+def test_checking_again_after_the_deadline(driver, world):
+    world.rule("a*.csv", name="잠긴 봇")
+    unlock = exclusive_handle(world.write("a.csv", rows(5), at("08:30")))
+    try:
+        driver.tasks["시험용"] = []
+        world.check(at("09:01"))
+        world.time = at("09:02")
+        driver.settle(0.3)
+        driver.show_list()
+        [row] = driver.visible(ResultRow)
+        assert (row.word, row.next_check) == ("다시 점검 중", "다음 마감 내일 09:00")
+        assert "다시 점검 중 1건" in driver.texts() and "첫 마감 전" not in driver.all_text()
+        driver.press("잠긴 봇")
+        driver.look("다시 점검 중")
+    finally:
+        unlock()
+
+
+def test_open_folder(driver, world, monkeypatch):
+    opened = []
+    monkeypatch.setattr(os, "startfile", opened.append)
+    world.rule("문제_*.csv")
+    world.check(at("09:01"))
+    driver.show_list()
+    driver.press("폴더 열기")
+    assert opened == [str(world.folder)]
+    rule = world.store.rules()[0]
+    rule.folder += " 없음"
+    world.store.save_rule(rule, world.time, [])
+    driver.show_list()
+    button = driver.find("폴더 열기")
+    QTest.mouseClick(button, Qt.LeftButton)
+    assert "폴더를 열 수 없습니다." in str(driver.errors.pop()[1]) and len(opened) == 1
+
+
+def test_alive_time_can_be_changed(driver, world):
+    world.rule("a_*.csv")
+    driver.show_list()
+    driver.press("알림 설정")
+    driver.app.alive.setCurrentText("07:30")
+    driver.app.alive.activated.emit(driver.app.alive.currentIndex())
+    driver.settle()
+    assert world.store.get("alive_time") == "07:30" and "매일 07:30에" in driver.all_text()
+
+
+def test_a_record_with_the_old_wording_looks_natural(driver, world):
+    three_states(world)
+    world.rule("옛_*.csv", name="옛 대기")
+    world.check(at("09:01"))
+    with world.store.db:
+        for rule_id, reason, checked in (
+                (1, "08:42에 새 파일, 120행: 정상_1.csv", "새로 만들어짐, 비어 있지 않음, 꼭 있어야 할 열 거래처"),
+                (2, "09:00까지 새 파일 없음(가장 최근 파일은 1월 13일 (화) 08:42)", ""),
+                (3, "엑셀 파일을 열 수 없음(깨졌거나 암호가 걸림): 깨짐.xlsx", "")):
+            world.store.db.execute("UPDATE results SET reason=?, checked=? WHERE rule_id=?", (reason, checked, rule_id))
+        world.store.db.execute("DELETE FROM results WHERE rule_id=4")
+        world.store.db.execute("UPDATE rules SET waiting='마감이 지났지만 다시 확인함. 파일이 아직 바뀌는 중: 옛_1.csv' WHERE id=4")
+    world.time = at("09:05")
+    driver.show_list()
+    driver.press("주문 정리 봇")
+    text = driver.all_text()
+    assert "09:00까지 새 파일 없음(가장 최근 파일은 1월 13일 (화) 08:42)" in text
+    assert "08:42에 새 파일, 120행: 정상_1.csv" in text and "점검한 조건: 새로 만들어짐, 비어 있지 않음" in text
+    assert "마감이 지났지만 다시 확인함. 파일이 아직 바뀌는 중: 옛_1.csv" in text
+    driver.look("옛 문구가 섞인 목록")
+
+
+def test_late_result_and_missed_deadline_on_screen(driver, world):
+    world.rule("늦음_*.csv", name="늦게 나온 봇")
+    world.rule("빠짐_*.csv", name="PC가 꺼져 있던 봇")
+    world.write("늦음_1.csv", rows(5), at("09:03"))
+    world.write("빠짐_1.csv", rows(5), at("08:50"))
+    last = world.store.rules()[1]
+    world.time = at("09:06")
+    engine._settle(world.store, world.store.rules()[0], engine._snapshot_or_empty(world.store.rules()[0]), at("09:06"))
+    engine._settle(world.store, last, engine._snapshot_or_empty(last), at("10:00"))
+    world.store.set("last_check", at("10:00").isoformat())
+    world.time = at("10:01")
+    driver.show_list()
+    assert "09:03에 늦게 생성됐습니다." in driver.all_text() and "정상 (늦게 점검)" in driver.texts()
+    assert "마감을 늦추세요" in driver.all_text()
+    driver.look("늦은 결과")
+
+
+def test_hint_that_the_deadline_may_be_too_early(driver, world):
+    path = world.write("알림_1.txt", "배포가 끝났습니다", at("09:20", 13))
+    world.time = at("12:00", 13)
+    driver.example(path)
+    assert "선택한 파일은 09:20에 생성됐고 마감은 09:00입니다." in driver.all_text()
+    driver.look("마감 안내")
+    driver.app.hour.setCurrentText("10")
+    driver.settle()
+    assert "마감을 늦추세요" not in driver.all_text()
+    driver.press("계속 진행")
+    driver.press("저장만 하기")
+    assert world.store.rules()[0].time == "10:00"
+
+
+def test_question_when_the_result_is_already_out(driver, world):
+    path = world.write("매출_1.csv", rows(5), at("08:50"))
+    world.time = at("08:55")
+    driver.example(path)
+    driver.press("계속 진행")
+    assert "이번 마감의 결과 파일이 이미 있습니다. 점검을 시작할 마감을 선택하세요." in driver.texts()
+    assert driver.app.skip.isChecked()
+    driver.look("이미 나온 결과")
+    driver.press("저장만 하기")
+    assert "다음 마감부터 점검" in driver.texts() and "정상" not in driver.texts()
+    assert "오늘 09:00 마감은 판정하지 않습니다" in driver.all_text()
+    driver.look("다음 마감부터 점검")
+    world.check(at("09:01", 15))
+    world.time = at("09:02", 15)
+    driver.show_list()
+    assert "문제 있음" in driver.texts() and "다음 마감부터 점검" not in driver.all_text()
+
+
+def test_question_can_be_answered_with_this_deadline(driver, world):
+    path = world.write("매출_1.csv", rows(5), at("08:50"))
+    world.time = at("08:45")
+    driver.example(path)
+    driver.press("계속 진행")
+    assert "이미 있습니다" not in driver.all_text()
+    world.time = at("08:55")  # the result came out while this page was open
+    driver.press("저장만 하기")
+    assert world.store.rules() == [] and "결과 파일이 이미 있습니다" in driver.all_text()
+    assert "마감 정보가 변경되었습니다." in driver.all_text()
+    driver.press("이번 마감(오늘 09:00)부터")
+    driver.press("저장만 하기")
+    assert world.store.rules()[0].skipped == "" and "첫 마감 전" in driver.texts()
+
+
+def test_delete_asks_first(driver, world, monkeypatch):
+    path = world.write("매출_1.csv", rows(5), at("08:50", 12))
+    world.rule("매출_*.csv", name="잘못 만든 규칙", example=str(path))
+    world.check(at("09:01"))
+    world.time = at("09:02")
+    driver.tasks["시험용"] = []
+    driver.settle(0.5)
+    answers, asked = [False, True], []
+    monkeypatch.setattr(driver.app, "ask", lambda *a: (asked.append(a), answers.pop(0))[1])
+    driver.show_list()
+    driver.press("수정")
+    driver.look("규칙 수정과 삭제")
+    driver.press("규칙 삭제")
+    assert len(world.store.rules()) == 1 and "규칙 수정" in driver.texts()
+    assert "잘못 만든 규칙" in asked[0][0] and "점검 기록은 삭제되지 않습니다" in asked[0][1]
+    driver.press("규칙 삭제")
+    assert world.store.rules() == [] and path.exists()
+    assert "등록된 규칙 없음" in driver.texts(), "the list stays reachable to turn automatic checking off"
+    driver.look("규칙이 없는 목록")
+    driver.press("자동 점검 켜짐")
+    assert driver.tasks == {}
+    driver.press("규칙 추가")
+    assert "점검할 수 있는 파일" in driver.texts() and "규칙 삭제" not in driver.texts()
+
+
+def test_the_question_has_a_safe_default(driver, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    shown = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append((box.defaultButton().text(), box.escapeButton().text())))
+    assert driver.app.ask("지울까요?", "", "삭제") is False and shown == [("취소", "취소")]
+
+
+def test_input_mistakes_are_explained_where_they_are(driver, world):
+    path = world.write("결과_20260113.csv", rows(5), at("08:50", 13))
+    world.write("결과_20260112.csv", rows(4), at("08:50", 12))
+    driver.example(path)
+    app = driver.app
+
+    def said(text, key, field):
+        driver.press("다음")
+        [message] = [t for t in app.errors.values() if t.isVisible()]
+        assert message is app.errors[key] and text in message.text() and app.focusWidget() is field
+        top = message.mapTo(app, QPoint(0, 0)).y()
+        assert 60 < top < app.foot.y(), "scrolled into view"
+    app.name.setText(" ")
+    said("규칙 이름과 파일 이름을 입력하세요.", "name", app.name)
+    assert "이름 조건에 맞는 파일 2개" in driver.texts(), "the folded part with the mistake opens"
+    app.name.setText("봇")
+    for day in app.days:
+        day.setChecked(False)
+    said("요일을 하나 이상 선택하세요.", "days", app.days[0])
+    app.days[0].setChecked(True)
+    app.limited.setChecked(True)
+    app.hours.setText("abc")
+    said("1에서 168 사이의 숫자를 입력하세요.", "since", app.hours)
+    driver.look("입력 실수")
+    app.hours.setText("24")
+    driver.press(CONDITIONS)
+    driver.press("필수 단어가 하나라도")
+    said("선택한 조건의 열이나 단어를 입력하세요.", "words", app.boxes["words"])
+    app.vars["words"].setChecked(False)
+    app.vars["min_rows"].setChecked(True)
+    app.min_rows.setText("0")
+    said("행 수는 1 이상의 숫자로 입력하세요.", "min_rows", app.min_rows)
+    app.vars["min_rows"].setChecked(False)
+    driver.press("원본 파일보다")
+    said("비교할 원본 파일을 선택하세요.", "source", app.vars["source"])
+    source = world.write("아주 긴 이름의 원본 " + "a" * 60 + ".xlsx", excel(7), at("08:00", 13), world.other)
+    app.use_source(str(source))
+    driver.settle()
+    assert app.source_sheet.isVisible() and app.source_sheet.count() == 2
+    driver.look("원본 고름")
+    driver.press("다음")
+    assert "결과가 5행으로 원본 7행보다 적습니다." in driver.all_text()
+
+
+def test_unreadable_and_opaque_examples(driver, world):
+    broken = world.write("깨짐.xlsx", b"nope", at("08:50", 13))
+    driver.example(broken)
+    assert "엑셀 파일을 열 수 없습니다. 손상됐거나" in driver.all_text()
+    driver.press("취소")
+    pdf = world.write("보고서.pdf", b"%PDF-1.7 \xff\x00", at("08:50", 13))
+    driver.example(pdf)
+    assert "내용을 점검할 수 없는 형식입니다" in driver.all_text()
+    driver.press(CONDITIONS)
+    assert "행 수와 단어를 점검할 수 없는 형식입니다" in driver.all_text()
+    driver.press("계속 진행")
+    assert "내용은 점검할 수 없는 형식입니다" in driver.all_text()
+
+
+# --- light and dark ------------------------------------------------------------------
+
+def background(driver):
+    return driver.app.grab().toImage().pixelColor(5, 200).name().upper()
+
+
+def test_theme_changes_at_once_and_keeps_every_answer(driver, world):
+    assert theme.current() == "light" and background(driver) == "#FFFFFF" and world.store.get("theme") is None
+    world.write("결과_20260112.csv", rows(4), at("08:50", 12))
+    driver.example(world.write("결과_20260113.csv", rows(5), at("08:50", 13)))
+    app = driver.app
+    driver.press(NAMES)
+    app.name.setText("고친 이름")
+    driver.press("평일만")
+    app.hour.setCurrentText("11")
+    app.scroll.verticalScrollBar().setValue(120)
+    body = app.body
+    driver.press("어둡게")
+    assert background(driver) == "#12161D" and world.store.get("theme") == "dark"
+    assert app.body is body and app.name.text() == "고친 이름" and app.hour.currentText() == "11"
+    assert not app.days[6].isChecked() and NAMES and "names" in app.unfolded
+    assert app.scroll.verticalScrollBar().value() == 120
+    driver.close()
+    driver.open()
+    assert theme.current() == "dark" and background(driver) == "#12161D" and driver.app.theme_choices["dark"].isChecked()
+    choice = driver.app.theme_choices["dark"]
+    choice.setFocus()
+    QTest.keyClick(choice, Qt.Key_Left)
+    driver.settle()
+    assert background(driver) == "#FFFFFF" and world.store.get("theme") == "light", "arrow keys work too"
+
+
+def test_an_unknown_theme_is_light(driver, world):
+    driver.close()
+    world.store.set("theme", "보라")
+    driver.open()
+    assert theme.current() == "light"
+
+
+def test_every_color_has_enough_contrast():
+    def light(value):
+        parts = [int(value[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b = (p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    def contrast(a, b, i):
+        x, y = sorted((light(theme.COLORS[a][i]), light(theme.COLORS[b][i])))
+        return (y + 0.05) / (x + 0.05)
+    for i in (0, 1):
+        for ink, fills in (("text", "bg soft toast field button button_hover button_press bad_bg unknown_bg"),
+                           ("sub", "bg soft toast bad_bg unknown_bg"), ("on_primary", "primary primary_hover primary_press"),
+                           ("on_band", "band"), ("on_band_sub", "band"), ("on_band_button", "band_button"),
+                           ("ok", "bg soft"), ("bad", "bg soft bad_bg"), ("unknown", "bg soft unknown_bg")):
+            for fill in fills.split():
+                assert contrast(ink, fill, i) >= 4.5, (ink, fill, i)
+        for shape, fill in (("edge", "bg"), ("edge", "bad_bg"), ("edge", "unknown_bg"), ("focus", "bg"), ("scroll", "bg")):
+            assert contrast(shape, fill, i) >= 3, (shape, fill, i)
+
+
+def test_colors_and_texts_live_in_one_place():
+    for name in ("ui.py", "widgets.py", "summary.py"):
+        code = (SRC / name).read_text(encoding="utf-8")
+        assert "#" not in "".join(line.split("# ")[0] for line in code.splitlines()), f"a color in {name}"
+        hangul = [line for line in code.splitlines() if any("가" <= c <= "힣" for c in line)]
+        assert [line.split(" = ")[0] for line in hangul] == (["NAME", "KINDS", "FIRST_SHEET"] if name == "ui.py" else [])
+
+
+# --- keyboard -------------------------------------------------------------------------
+
+def test_everything_can_be_reached_and_pressed_with_the_keyboard(driver, world):
+    world.rule("문제_*.csv")
+    world.check(at("09:01"))
+    driver.show_list()
+    app, reached = driver.app, []
+    app.body.setFocus()
+    for _ in range(20):
+        QTest.keyClick(app.focusWidget(), Qt.Key_Tab)
+        now = app.focusWidget()
+        reached.append(now)
+        assert app.ring.isVisible() and app.ring.width() == now.width() + 8, "the focus can be seen"
+    wanted = {w for w in driver.visible() if w.focusPolicy() & Qt.TabFocus and w.isEnabled()}
+    assert wanted - {app.theme_choices["dark"]} <= set(reached), "of the two theme buttons Tab stops at the chosen one"
+    assert all(w.accessibleName() or w.text() for w in wanted)
+    button = driver.find("규칙 추가")
+    button.setFocus()
+    QTest.keyClick(button, Qt.Key_Return)
+    driver.settle()
+    assert "AI 봇 결과 파일 점검" in driver.texts()
+
+
+# --- the silent check and the data file --------------------------------------------------
+
+def test_the_check_does_not_load_the_window(tmp_path):
+    code = ("import sys, main; main.main();"
+            "print([m for m in sys.modules if 'PySide' in m or m in ('ui', 'theme', 'widgets', 'shiboken6')])")
+    done = subprocess.run([sys.executable, "-c", code, "--check", "--data-dir", str(tmp_path / "data")], timeout=30,
+                          capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(SRC), "LOCALAPPDATA": str(tmp_path)})
+    assert done.returncode == 0 and done.stdout.strip() == "[]", done.stderr
+    assert (tmp_path / "data" / "data.db").exists()
+
+
+def test_the_data_file_has_the_same_shape_as_before(driver, world):
+    driver.press("어둡게")
+    db = sqlite3.connect(world.folder.parent / "data" / "data.db")
+    tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert tables == {"rules", "known", "results", "log", "settings"}
+    assert db.execute("SELECT * FROM settings").fetchall() == [("theme", "dark")]
+    db.close()
+    before = (SRC.parent / ".work" / "before-qt" / "src" / "store.py")
+    if before.exists():
+        assert before.read_bytes() == (SRC / "store.py").read_bytes()
+
+
+def test_combo_shows_its_choice(driver, world):
+    driver.example(world.write("결과_1.csv", rows(5), at("08:50", 13)))
+    assert all(c.width() >= c.sizeHint().width() for c in driver.visible(Combo))

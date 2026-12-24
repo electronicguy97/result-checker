@@ -1,0 +1,153 @@
+"""Drives the real window inside the test process, off the user's screen."""
+
+import os
+import re
+import sys
+import time
+
+# A large screen, given by a relative path: Qt would take the colon of a drive for the end of the file name.
+_SCREEN = os.path.relpath(os.path.join(os.path.dirname(__file__), "screen.json")).replace(os.sep, "/")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen:configfile=" + _SCREEN)
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QAbstractButton, QApplication, QComboBox, QWidget  # noqa: E402
+
+import windows  # noqa: E402
+
+FORBIDDEN_WORDS = re.compile(r"cron|정규식|해시|JSON|SHA|regex|SQL|스케줄러", re.IGNORECASE)
+
+
+class Driver:
+    def __init__(self, world, patch):
+        import ui
+        from widgets import Text
+        self.qt = QApplication.instance() or QApplication(sys.argv[:1])
+        self.qt.setStyle("Fusion")
+        self.Text, self.world, self.tasks, self.errors, self.pending = Text, world, {}, [], 0
+        start = ui.App.in_background
+
+        def counted(app, work, then, failed=None):
+            self.pending += 1
+
+            def finished(result):
+                self.pending -= 1
+                then(result)
+
+            def stopped():
+                self.pending -= 1
+                if failed:
+                    failed()
+            start(app, work, finished, stopped)
+        patch(ui.App, "in_background", counted)
+        patch(windows, "enable_task", lambda name, args: self.tasks.update({name: args}))
+        patch(windows, "disable_task", lambda name: self.tasks.pop(name))
+        patch(windows, "task_enabled", lambda name: name in self.tasks)
+        patch(ui.App, "report", lambda app, *error: self.errors.append(error))
+        patch(ui, "WATCH_MS", 100)
+        patch(sys, "excepthook", lambda *error: self.errors.append(error))
+        self.open()
+
+    def open(self):
+        import ui
+        self.app = ui.App(str(self.world.folder.parent / "data"), "시험용", [], self.world)
+        self.app.show()
+        self.app.activateWindow()
+        self.settle()
+
+    def close(self):
+        self.app.watch_timer.stop()
+        self.app.refresh_timer.stop()
+        self.app.close()
+        self.app.store.close()
+        self.app.deleteLater()
+        self.qt.processEvents()
+
+    def settle(self, seconds=0.1):
+        """Run the window for a moment, and on until its background work is done."""
+        started = time.monotonic()
+        while time.monotonic() < started + seconds or self.pending:
+            self.qt.processEvents()
+            time.sleep(0.003)  # lets the other threads run
+            assert not self.errors, self.errors
+            assert time.monotonic() < started + 20, "background work did not finish"
+        for _ in range(3):  # what the last step asked for: showing and arranging new controls
+            self.qt.processEvents()
+
+    def visible(self, kind=QWidget):
+        return [w for w in self.app.findChildren(kind) if w.isVisible()]
+
+    def texts(self):
+        found = []
+        for w in self.visible():
+            if isinstance(w, self.Text):
+                found += [w.text(), w.bold]
+            elif isinstance(w, QComboBox):
+                found.append(w.currentText())
+            elif isinstance(w, QAbstractButton):
+                found += [w.text(), *(getattr(w, name, "") for name in ("note", "summary", "word", "next_check"))]
+        return [t for t in found if t]
+
+    def all_text(self):
+        return "\n".join(self.texts())
+
+    def find(self, text):
+        found = [b for b in self.visible(QAbstractButton) if text in b.text()]
+        [button] = [b for b in found if b.text() == text] or found
+        return button
+
+    def click(self, widget):
+        """A real click in the middle of what can be seen of it."""
+        assert widget.isEnabled(), widget
+        if self.app.body.isAncestorOf(widget):
+            self.app.scroll.ensureWidgetVisible(widget, 0, 40)
+            self.settle(0.02)
+        at = widget.mapTo(self.app, widget.rect().center())
+        assert self.app.childAt(at) is widget, f"{widget} is covered by {self.app.childAt(at)}"
+        QTest.mouseClick(widget, Qt.LeftButton, Qt.NoModifier, QPoint(widget.rect().center()))
+        self.settle()
+
+    def press(self, text):
+        self.click(self.find(text))
+
+    def example(self, path):
+        self.app.use_example(str(path))
+        self.settle()
+
+    def show_list(self):
+        self.app.show_list()
+        self.settle()
+
+    def cut_off(self):
+        from widgets import width_of
+        wrong = []
+        for w in self.visible():
+            if isinstance(w, self.Text):
+                room = w.width() - w._indent() + 1
+                bad = w.height() < w.heightForWidth(w.width()) or any(
+                    width_of(line, w.style_name) > room for line in w.lines(w.width()))
+            elif isinstance(w, QAbstractButton):
+                least = w.minimumSizeHint()
+                bad = w.width() < least.width() or w.height() < max(least.height(), w.heightForWidth(w.width()))
+            else:
+                continue
+            right = w.mapTo(self.app, QPoint(w.width(), 0)).x()
+            if bad or right > self.app.width() or w.mapTo(self.app, QPoint(0, 0)).x() < 0:
+                wrong.append((w.text(), w.width(), w.height()))
+        return wrong
+
+    def look(self, name="", shots=None):
+        """Fail on any cut-off or developer-only text, at the normal, the smallest and a wide window size."""
+        assert not FORBIDDEN_WORDS.search(self.all_text())
+        size = self.app.size()
+        for width, height in ((720, 489), (859, 600), (1300, 800), (size.width(), size.height())):
+            self.app.resize(width, height)
+            self.settle(0.02)
+            assert self.app.width() == width
+            assert not (cut := self.cut_off()), f"{name} cut off at {width}x{height}: {cut}"
+            if shots and width in (720, size.width()):
+                bar = self.app.scroll.verticalScrollBar()
+                self.app.grab().save(os.path.join(shots, f"{name}-{width}.png"))
+                if bar.maximum():
+                    bar.setValue(bar.maximum())
+                    self.app.grab().save(os.path.join(shots, f"{name}-{width}-아래.png"))
+                    bar.setValue(0)

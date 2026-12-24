@@ -1,0 +1,6 @@
+.venv/
+.work/
+dist/
+dist-next/
+__pycache__/
+.pytest*/

@@ -1,0 +1,302 @@
+"""Read-only access to watched files, and parsing of what is inside them."""
+
+import csv
+import ctypes
+import hashlib
+import io
+import msvcrt
+import os
+import re
+import unicodedata
+import warnings
+import zipfile
+from ctypes import wintypes
+from dataclasses import dataclass, field
+from datetime import date
+from itertools import islice, zip_longest
+
+from openpyxl import load_workbook
+from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
+
+MAX_BYTES = 50 * 1024 * 1024
+EXCEL_CELL_LIMIT = 32767
+CSV_EXT = {".csv", ".tsv"}
+EXCEL_EXT = {".xlsx", ".xlsm"}
+OPAQUE_EXT = {
+    ".pdf", ".doc", ".docx", ".hwp", ".hwpx", ".ppt", ".pptx", ".xls", ".xlsb", ".zip",
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".svg",
+}
+
+csv.field_size_limit(MAX_BYTES)
+warnings.filterwarnings("ignore", module="openpyxl")
+
+
+class Busy(Exception):
+    """The file is locked or moving; look again at the next check."""
+
+
+class Unreadable(Exception):
+    """There is no basis for a verdict. The message is shown to the user."""
+
+
+def norm(text):
+    return unicodedata.normalize("NFC", text)
+
+
+# --- names -----------------------------------------------------------------
+
+def pattern_regex(pattern):
+    # Only "*" is special. fnmatch would also treat "[...]" in real file names as a set.
+    parts = (re.escape(p) for p in norm(pattern.strip()).split("*"))
+    return re.compile(".*".join(parts), re.IGNORECASE | re.DOTALL)
+
+
+def snapshot(folder, pattern):
+    """Return {name: (size, mtime_ns)} for matching files. Raises OSError if the folder is unreachable."""
+    regex = pattern_regex(pattern)
+    found = {}
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if entry.name.startswith("~$") or not regex.fullmatch(norm(entry.name)):
+                continue
+            try:
+                # os.stat asks the file itself; the directory entry lags while a writer has it open.
+                if entry.is_file():
+                    st = os.stat(entry.path)
+                    found[entry.name] = (st.st_size, st.st_mtime_ns)
+            except FileNotFoundError:
+                continue
+    return found
+
+
+# --- shared, read-only open ------------------------------------------------
+
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_CreateFile = _kernel32.CreateFileW
+_CreateFile.argtypes = [
+    wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+    wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+]
+_CreateFile.restype = wintypes.HANDLE
+_GENERIC_READ = 0x80000000
+_SHARE_ALL = 0x1 | 0x2 | 0x4  # read, write, delete/rename
+_OPEN_EXISTING = 3
+_INVALID_HANDLE = ctypes.c_void_p(-1).value
+_CLOUD_ONLY = 0x400000  # FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+
+
+def open_shared(path):
+    handle = _CreateFile(str(path), _GENERIC_READ, _SHARE_ALL, None, _OPEN_EXISTING, 0, None)
+    if handle == _INVALID_HANDLE:
+        code = ctypes.get_last_error()
+        if code in (32, 33):
+            raise Busy("다른 프로그램에서 사용 중인 파일입니다.")
+        if code in (2, 3):
+            raise Busy("파일이 없어졌습니다.")
+        raise Unreadable("파일을 열 수 없습니다. 권한이 없거나 접근에 실패했습니다.")
+    return os.fdopen(msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY), "rb")
+
+
+def read_bytes(path):
+    """Read a whole file and close it at once. Returns (data, (size, mtime_ns))."""
+    try:
+        if os.stat(path).st_file_attributes & _CLOUD_ONLY:
+            raise Unreadable("클라우드에만 있고 이 PC에 내려받지 않은 파일입니다.")
+    except FileNotFoundError:
+        raise Busy("파일이 없어졌습니다.") from None
+    except OSError:
+        raise Unreadable("파일을 열 수 없습니다. 권한이 없거나 접근에 실패했습니다.") from None
+    with open_shared(path) as f:
+        before = os.fstat(f.fileno())
+        if before.st_size > MAX_BYTES:
+            raise Unreadable("50MB를 초과하는 파일입니다.")
+        try:
+            data = f.read(MAX_BYTES + 1)
+        except OSError:
+            raise Busy("다른 프로그램에서 사용 중인 파일입니다.") from None
+        after = os.fstat(f.fileno())
+    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns) or len(data) != after.st_size:
+        raise Busy("파일을 저장하는 중입니다.")
+    return data, (after.st_size, after.st_mtime_ns)
+
+
+# --- where a file came from (hints only) --------------------------------------
+
+def was_downloaded(path):
+    """True if Windows marked the file as coming from the internet."""
+    try:
+        with open_shared(f"{path}:Zone.Identifier") as f:
+            return re.search(rb"ZoneId=[34]", f.read(4096)) is not None
+    except (Busy, Unreadable, OSError):  # no mark
+        return False
+
+
+def was_overwritten(path):
+    """True if the file was created on an earlier day than its last change."""
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return False
+    return date.fromtimestamp(stat.st_birthtime) < date.fromtimestamp(stat.st_mtime)
+
+
+# --- content ---------------------------------------------------------------
+
+@dataclass
+class Content:
+    text: str = ""
+    header: list = field(default_factory=list)
+    rows: int | None = None  # None when the file is not a table
+    cut_cell: bool = False
+
+
+_INVISIBLE = dict.fromkeys(map(ord, "\ufeff\u200b\0"))
+
+
+def is_blank(text):
+    return not text.translate(_INVISIBLE).strip()
+
+
+def decode(data):
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        try:
+            return data.decode("utf-16")
+        except UnicodeDecodeError:
+            raise Unreadable("글자를 읽을 수 없습니다. 손상된 파일입니다.") from None
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as e:
+        # Valid Korean UTF-8 up to a half-written last letter: cut off, not CP949.
+        if e.reason == "unexpected end of data" and any(b >= 0x80 for b in data[:e.start]):
+            raise Unreadable("파일 끝이 잘려 있습니다.") from None
+        try:
+            text = data.decode("cp949")
+        except UnicodeDecodeError:
+            raise Unreadable("글자를 읽을 수 없습니다. 손상됐거나 지원하지 않는 형식입니다.") from None
+    if "\0" in text:
+        raise Unreadable("글자를 읽을 수 없습니다. 손상됐거나 지원하지 않는 형식입니다.")
+    return text
+
+
+def _cell_is_full(text):
+    # Excel counts UTF-16 units, some writers count characters.
+    return len(text) == EXCEL_CELL_LIMIT or (
+        EXCEL_CELL_LIMIT // 2 <= len(text) < EXCEL_CELL_LIMIT
+        and len(text.encode("utf-16-le", "surrogatepass")) // 2 == EXCEL_CELL_LIMIT
+    )
+
+
+def _table(rows):
+    content = Content(rows=0)
+    texts = []
+    for row in rows:
+        cells = ["" if v is None else str(v) for v in row]
+        if all(is_blank(c) for c in cells):
+            continue
+        content.cut_cell = content.cut_cell or any(_cell_is_full(c) for c in cells)
+        texts.append("\n".join(cells))
+        if content.header:
+            content.rows += 1
+        else:
+            content.header = [norm(c.strip()) for c in cells]
+    content.text = "\n".join(texts)
+    return content
+
+
+def _csv_rows(text):
+    first = next((line for line in text.splitlines() if line.strip()), "")
+    delimiter = max(",\t;", key=first.count)
+    try:
+        return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True))
+    except csv.Error as e:
+        if "unexpected end of data" in str(e):
+            raise Unreadable("CSV 파일이 손상됐습니다. 닫히지 않은 따옴표가 있습니다.") from None
+    # Loosely quoted but complete files are common; accept them.
+    return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
+
+
+def _is_formula(value):
+    return isinstance(value, (ArrayFormula, DataTableFormula)) or (isinstance(value, str) and value.startswith("="))
+
+
+def _excel_rows(data, sheet):
+    def raw(data_only):
+        book = load_workbook(io.BytesIO(data), read_only=True, data_only=data_only)
+        ws = next((s for s in book.worksheets if s.title == sheet), None) if sheet else book.worksheets[0]
+        if ws is None:
+            raise KeyError(sheet)
+        ws.reset_dimensions()  # some writers record a wrong size, which would hide rows
+        return ws.iter_rows(values_only=True)
+
+    calculated = None
+    for i, row in enumerate(raw(False)):
+        if calculated is None and any(map(_is_formula, row)):
+            calculated = islice(raw(True), i, None)
+        if calculated is not None:
+            # Prefer the saved result of a formula; bots often leave it uncalculated.
+            row = [
+                c if _is_formula(v) and c is not None else v
+                for v, c in zip_longest(row, next(calculated, ()))
+            ]
+        yield row
+
+
+def sheet_names(data):
+    try:
+        return [s.title for s in load_workbook(io.BytesIO(data), read_only=True).worksheets]
+    except Exception:
+        raise Unreadable("엑셀 파일을 열 수 없습니다. 손상됐거나 암호가 설정되어 있습니다.") from None
+
+
+def fingerprint(data, kind):
+    """SHA-256 of the content. Excel files embed their save time, so that part is left out."""
+    digest = hashlib.sha256()
+    if kind == "excel":
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                for name in sorted(n for n in z.namelist() if not n.startswith("docProps/")):
+                    digest.update(name.encode() + b"\0" + z.read(name))
+            return digest.hexdigest()
+        except Exception:
+            digest = hashlib.sha256()  # not a readable workbook: use the raw bytes
+    digest.update(data)
+    return digest.hexdigest()
+
+
+class MissingSheet(Exception):
+    pass
+
+
+def parse(data, kind, sheet=""):
+    """Parse file bytes. kind is "file" (text), "csv" or "excel"."""
+    if kind == "excel":
+        try:
+            return _table(_excel_rows(data, sheet))
+        except KeyError as e:
+            if sheet and e.args == (sheet,):
+                raise MissingSheet(sheet) from None
+            raise Unreadable("엑셀 파일을 열 수 없습니다. 손상됐거나 암호가 설정되어 있습니다.") from None
+        except Exception:
+            raise Unreadable("엑셀 파일을 열 수 없습니다. 손상됐거나 암호가 설정되어 있습니다.") from None
+    text = decode(data)
+    if kind == "csv":
+        content = _table(_csv_rows(text))
+        content.text = text + "\n" + content.text  # raw text too: quotes are doubled inside CSV cells
+        return content
+    return Content(text=text)
+
+
+def kind_of(path):
+    ext = os.path.splitext(path)[1].lower()
+    return "csv" if ext in CSV_EXT else "excel" if ext in EXCEL_EXT else "file"
+
+
+def is_opaque(path, data):
+    """True for files whose text we do not claim to read (PDF, Word, images, other binaries)."""
+    if os.path.splitext(path)[1].lower() in OPAQUE_EXT:
+        return True
+    try:
+        decode(data)
+    except Unreadable:
+        return True
+    return False
