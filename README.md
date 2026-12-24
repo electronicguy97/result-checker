@@ -1,72 +1,71 @@
-# 결과 확인 도구
+# Result Checker
 
-AI 봇이나 예약 작업이 만들기로 한 파일이 정한 시각까지 새로 생겼는지 점검하는 Windows 프로그램입니다. 자동 점검을 켜면, 파일이 없거나 비었거나 열 수 없을 때 Windows 알림을 띄웁니다. 봇의 완료 메시지는 읽지 않고 폴더의 파일만 봅니다.
+**English** | [한국어](README.ko.md)
 
-무료 시험판입니다. 만든 지 얼마 안 됐고, 만드는 데 AI를 많이 썼습니다.
+A Windows app that checks whether the file your AI bot or scheduled job was supposed to create really showed up on time. With automatic checking on, you get a Windows notification when the file is missing, empty, or can't be opened. It ignores the bot's "done" message and looks only at the files in the folder.
 
-![문제가 있을 때의 목록 화면](images/6.png)
+This is a free preview. It is new, and much of it was made with AI. **The app's interface is in Korean only.**
 
-## 화면
+![The list when something is wrong](images/6.png)
 
-| 마감 설정 | 목록 | 어두운 화면 |
+## Screens
+
+| Deadline | List | Dark mode |
 |---|---|---|
-| ![마감 설정](images/2.png) | ![목록](images/4.png) | ![어두운 화면](images/5.png) |
+| ![Setting a deadline](images/2.png) | ![List of rules](images/4.png) | ![Dark mode](images/5.png) |
 
-## 하는 일
+## What it does
 
-- 정한 요일과 시각까지 새 파일이 생겼는지 점검
-- 빈 파일인지 점검
-- CSV, 엑셀은 필수 열 같은 표 조건 점검(직접 켜야 합니다)
-- 자동 점검을 켜면 창을 닫아도 5분마다 점검
+- Checks that a new file appeared by the day and time you set
+- Checks that the file isn't empty
+- Checks CSV and Excel files for conditions such as required columns (off until you turn it on)
+- Checks every 5 minutes with automatic checking on, even with the window closed
 
-파일은 읽기만 하며 밖으로 보내지 않습니다.
+It only reads your files and never sends them anywhere.
 
-## 맞는 사람
+## A good fit
 
-Windows PC에서 AI 봇이나 예약 작업을 돌리고, 결과가 매일 또는 매주 같은 폴더에 파일로 쌓이는 사람.
+You run AI bots or scheduled jobs on a Windows PC, and their results land as files in the same folder every day or every week.
 
-## 맞지 않는 사람
+## Not a good fit
 
-- 결과를 메신저나 앱 알림으로만 받는 경우
-- 결과가 구글 시트나 클라우드에만 쌓이는 경우
-- Mac을 쓰는 경우
-- 결과가 나올 시간에 PC를 꺼 두는 경우
+- You only get results as messages or app notifications
+- Results only go to Google Sheets or the cloud
+- You use a Mac
+- Your PC is off when the results are due
 
-## 할 수 없는 것
+## What it can't do
 
-만든 PC 한 대(Windows 11)에서만 시험했습니다. 다른 PC에서는 아직 확인하지 못했습니다.
+Tested on one PC only (the Windows 11 PC it was made on). It hasn't been tried on others yet.
 
-- 내용이 맞는지는 판단하지 못합니다. "정상"은 정한 조건을 채웠다는 뜻입니다.
-- PC가 꺼져 있거나 절전, 로그아웃 상태이면 점검도 알림도 하지 않습니다.
-- Windows 방해 금지 설정이면 알림이 안 보일 수 있습니다.
-- 메신저, 메일, 휴대폰 알림이 도착했는지는 확인하지 못합니다.
-- 행이나 열이 빠진 것은 표 조건을 켜야 알립니다.
-- PDF, 워드, 이미지는 있는지, 비었는지, 새것인지만 봅니다.
-- 이전 결과와 내용이 똑같은 파일은 새 결과로 보지 않습니다.
-- 50MB가 넘는 파일은 점검하지 못합니다.
-- 파일 이름을 보고 규칙을 짐작합니다. 저장하기 전에 "이름이 맞는 파일" 목록을 확인하세요.
-- 고른 폴더 안만 봅니다. 하위 폴더는 보지 않습니다.
-- 화면은 한국어뿐입니다.
+- It can't tell whether the content is right. "정상" (OK) means the conditions you set were met.
+- It doesn't check or notify while the PC is off, asleep, or signed out.
+- Notifications may be hidden while Windows is on Do Not Disturb.
+- It can't tell whether a chat message, email, or phone notification arrived.
+- It reports missing rows or columns only if you turn on the table conditions.
+- For PDF, Word, and image files, it checks only that the file exists, isn't empty, and is new.
+- A file with exactly the same content as an earlier result doesn't count as new.
+- It can't check files larger than 50 MB.
+- It guesses the naming pattern from the file you pick. Look over the list of matching files before you save.
+- It looks only in the folder you pick, not in subfolders.
 
-## 내려받기
+## Download
 
-[ResultChecker-2026-12-24.zip](../../releases/latest) (압축 27.8MB, 풀면 약 66MB)
+[ResultChecker-2026-12-24.zip](../../releases/latest) (27.8 MB, about 66 MB unzipped)
 
-열리는 페이지의 Assets에서 ResultChecker-2026-12-24.zip을 받으세요. Source code 파일은 프로그램이 아닙니다.
+On the page that opens, get ResultChecker-2026-12-24.zip under Assets. The "Source code" files are not the app.
 
-SHA-256: `2878a7d830c91229b277c1ced3062d9e24c11e7f7bffc4a170ea3736619a486a` (확인하려면 PowerShell에서 `Get-FileHash 파일이름`)
+SHA-256: `2878a7d830c91229b277c1ced3062d9e24c11e7f7bffc4a170ea3736619a486a` (to check it, run `Get-FileHash <file>` in PowerShell)
 
-코드 서명이 없어 처음 실행할 때 Windows 경고가 뜹니다. 회사 PC는 담당자 허락을 받고 쓰세요. 설치 방법은 [설치 안내](INSTALL.md)에 있습니다.
+The app isn't code-signed, so Windows shows a warning the first time you run it. On a work PC, ask your IT team first. See the [install guide](INSTALL.md).
 
-## 문의
+## Feedback
 
-이 저장소의 [Issues](../../issues)에 적어 주세요. GitHub 계정이 필요하고, 누구나 볼 수 있는 곳입니다.
+Please open an [issue](../../issues), in English or Korean. You need a GitHub account, and anyone can read what you post. Don't include file contents or personal information.
 
-파일 내용이나 개인 정보는 보내지 마세요.
+## Build it yourself
 
-## 직접 묶기
-
-Windows와 Python 3.13이 필요합니다. PowerShell에서 실행합니다.
+You need Windows and Python 3.13. In PowerShell:
 
 ```powershell
 python -m venv .venv
@@ -75,8 +74,8 @@ python -m venv .venv
 .\build.ps1
 ```
 
-`dist-next\결과확인도구`에 만들어집니다.
+The app is built in `dist-next\결과확인도구`.
 
-## 라이선스
+## License
 
-이 저장소의 코드는 [MIT 라이선스](LICENSE)입니다. Qt(PySide6-Essentials, LGPLv3)와 Pretendard 글꼴(SIL OFL 1.1) 등을 사용합니다. 전문과 소스 받는 곳은 프로그램 폴더의 `licenses`에 있습니다.
+The code in this repository is under the [MIT License](LICENSE). The app also uses Qt (PySide6-Essentials, LGPLv3), the Pretendard font (SIL OFL 1.1), and others. Full texts and source locations are in the [`licenses`](licenses) folder.

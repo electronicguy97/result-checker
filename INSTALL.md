@@ -1,38 +1,40 @@
-# 결과 확인 도구 설치 안내
+# Install guide
 
-정한 시각까지 새 파일이 생겼는지 점검하는 Windows 프로그램입니다. 설치 프로그램은 없습니다. 압축을 풀어 폴더째 두고 실행합니다.
+**English** | [한국어](INSTALL.ko.md)
 
-회사 PC라면 먼저 담당자 허락을 받으세요.
+There is no installer. Unzip the file, keep the folder together, and run the app. The app is in Korean, so button names below are given in Korean with their meaning.
 
-## 1. 압축 풀기
+On a work PC, ask your IT team first.
 
-내려받은 파일을 마우스 오른쪽 단추로 누르고 **압축 풀기**를 선택합니다. 압축 파일 안에서 바로 실행하면 안 됩니다.
+## 1. Unzip
 
-## 2. 폴더 두기
+Right-click the downloaded file and choose **Extract All**. Don't run the app from inside the zip file.
 
-`결과확인도구` 폴더를 계속 둘 곳(예: 문서 폴더)으로 옮깁니다. `결과확인도구.exe`만 따로 옮기면 열리지 않습니다. 자동 점검을 켠 뒤에 폴더를 옮기면 점검이 멈춥니다.
+## 2. Put the folder somewhere permanent
 
-## 3. 실행과 Windows 경고
+Move the `결과확인도구` folder to where you want to keep it, such as Documents. `결과확인도구.exe` won't open if you move it on its own. If you move the folder after turning on automatic checking, the checks stop.
 
-`결과확인도구.exe`를 두 번 누릅니다. **Windows의 PC 보호** 창이 뜰 수 있습니다. 이 프로그램에 코드 서명이 없고 내려받은 사람이 아직 적기 때문입니다. 내려받은 곳이 맞다면 **추가 정보**를 누른 뒤 **실행**을 누릅니다.
+## 3. Run it, and the Windows warning
 
-**스마트 앱 컨트롤**이 켜진 PC에서는 실행 버튼 없이 차단될 수 있습니다. 이 경우에는 이 버전은 쓸 수 없습니다. 이 프로그램 때문에 보안 설정을 바꾸지는 마세요.
+Double-click `결과확인도구.exe`. You may see **Windows protected your PC**, because the app isn't code-signed and few people have downloaded it so far. If you got it from this repository, choose **More info**, then **Run anyway**.
 
-## 4. 첫 규칙 만들기
+On a PC with **Smart App Control** on, the app may be blocked with no way to run it. This version won't work there. Please don't change your security settings for this app.
 
-1. **결과 파일 선택**을 눌러 매일 또는 매주 새로 생기는 파일 하나를 고릅니다.
-2. **마감 설정**에서 요일과 시각을 정하고 **다음**(또는 **계속 진행**)을 누릅니다.
-3. **저장 전 확인**에서 내용을 확인합니다. 이번 마감의 결과 파일이 이미 있다고 나오면 어느 마감부터 점검할지 고릅니다.
-4. **저장 후 자동 점검 켜기**를 누릅니다.
+## 4. Make your first rule
 
-첫 판정은 고른 마감에 나옵니다. 자동 점검을 켜면 시작 메뉴에 "결과 확인 도구"가 추가되고 Windows 작업 스케줄러에 점검 작업이 등록됩니다. 관리자 권한은 필요 없습니다.
+1. Click **결과 파일 선택** (Choose result file) and pick a file that is created again every day or every week.
+2. On **마감 설정** (Deadline), set the days and time, then click **다음** (Next) or **계속 진행** (Continue).
+3. On **저장 전 확인** (Review), check the details. If it says this deadline's file already exists, choose which deadline to start from.
+4. Click **저장 후 자동 점검 켜기** (Save and turn on automatic checking).
 
-매일 18:00에 "점검 중" 알림이 옵니다. 알림이 안 오면 프로그램을 열어 확인하세요.
+The first verdict comes at the deadline you chose. Turning on automatic checking adds "결과 확인 도구" to the Start menu and a task to Windows Task Scheduler. It doesn't need administrator rights.
 
-## 5. 지우기
+Every day at 18:00 you get a "점검 중" (Checking) notification. If it doesn't come, open the app and look.
 
-1. 프로그램 오른쪽 위 스위치로 자동 점검을 끕니다. 점검 작업과 시작 메뉴 바로 가기가 함께 지워집니다.
-2. 프로그램 창을 닫고 `결과확인도구` 폴더를 지웁니다. 함께 풀린 `licenses` 폴더, 안내 파일, 받은 zip도 지우면 됩니다.
-3. 규칙과 점검 기록까지 지우려면 `%LOCALAPPDATA%\ResultChecker` 폴더를 지웁니다.
+## 5. Remove it
 
-폴더를 먼저 지웠다면 시작에서 "작업 스케줄러"를 열어 "결과 확인 도구 자동 점검"을 지우고, 시작 메뉴의 "결과 확인 도구" 바로 가기도 지웁니다.
+1. Turn off automatic checking with the switch at the top right. This removes the scheduled task and the Start menu shortcut.
+2. Close the app and delete the `결과확인도구` folder, along with the `licenses` folder, the text file, and the zip that came with it.
+3. To remove your rules and history too, delete the `%LOCALAPPDATA%\ResultChecker` folder.
+
+If you deleted the folder first, open Task Scheduler and delete "결과 확인 도구 자동 점검", then delete the "결과 확인 도구" shortcut from the Start menu.
