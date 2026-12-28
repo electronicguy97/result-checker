@@ -1287,3 +1287,40 @@ def test_a_first_verdict_left_open_has_another_chance_too(world, monkeypatch, ag
     assert world.check(at("09:06")) == [] and world.store.last_result(rule.id) is None
     [(found, reason)] = world.check(at(again))
     assert found == state and ("빈 파일입니다" in reason) == (state == PROBLEM)
+
+
+def test_a_long_check_says_what_it_found_before_it_is_stopped(world, monkeypatch):
+    """35 rules at 24.6 seconds each: 0.1.1 got through in 885 seconds. The notifications of single verdicts take longer."""
+    many_missing(world, 35, 8)
+    each_takes(world, monkeypatch, 24.6)
+    runs = every_five_minutes(world, "09:01", 8)
+    assert runs[0][1] < 900 and runs[1][0] == "09:16", "it left the last ones to the next check"
+    assert told(world) == [1] * 35 and {world.last(rule)["state"] for rule in world.store.rules()[1:]} == {PROBLEM}
+    assert world.last(world.store.rules()[0])["reason"] != "08:40 수정, 5행: 비워짐.csv", "found, or noted that it was not looked at"
+
+
+def test_what_cannot_wait_for_the_next_check_is_not_left_to_it(world, monkeypatch):
+    """What the check of 09:14 leaves is too old for another one after that of 09:19, however long that takes."""
+    many_missing(world, 40, 8)
+    each_takes(world, monkeypatch, 10)
+    monkeypatch.setattr(engine, "FIRST_LOOKS_FOR", 60)
+    first, second = every_five_minutes(world, "09:14", 8, until="09:20")
+    assert first[1] < 100 and second[1] > 350
+    assert told(world) == [1] * 40 and {world.last(rule)["state"] for rule in world.store.rules()[1:]} == {PROBLEM}
+
+
+@pytest.mark.parametrize("notice", [0, 8])
+def test_a_long_check_without_new_problems_gets_to_every_rule(world, monkeypatch, notice):
+    """Only notifications make it longer than it was in 0.1.1. Without them nothing is left out, check after check."""
+    looked = []
+    judge = engine.evaluate
+
+    def slowly(rule, *args):
+        looked.append(rule.name)
+        world.sleep(200)
+        return judge(rule, *args)
+    for name in "가나다라":
+        world.rule(f"{name}_*.csv", name=name, time="10:00")
+    monkeypatch.setattr(engine, "evaluate", slowly)
+    every_five_minutes(world, "09:01", notice, until="09:02")
+    assert looked == ["가", "나", "다", "라"]

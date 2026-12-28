@@ -24,6 +24,9 @@ TELL_AFTER = 5 * 60  # seconds that a problem found by a second look may wait fo
 # So many seconds may go by with notifications of single first verdicts. The others are told together: a notification can
 # take eight seconds, and second looks have to come soon after the deadline.
 TELL_EACH_FOR = 30
+# After so many seconds a check whose notifications took time leaves the first looks that can wait to the next one, so
+# that it is through, and has said what it found, before Windows stops it.
+FIRST_LOOKS_FOR = 13 * 60
 # A file this soon after a deadline is that deadline's late result, not an early one for the next.
 LATE_RESULT = timedelta(hours=3)
 DAY_NAMES = "월화수목금토일"
@@ -364,7 +367,7 @@ def run_check(store, clock=Clock, notify=None, scheduled=False):
         now = clock.now()
 
     recorded, told, told_at = [], 0, clock.monotonic()
-    until, spent = told_at + SECOND_LOOKS_FOR, 0
+    began, until, spent = told_at, told_at + SECOND_LOOKS_FOR, 0
 
     def tell():
         """Notify of what was recorded since the last time. Windows may end a check that takes too long, and what is
@@ -380,6 +383,9 @@ def run_check(store, clock=Clock, notify=None, scheduled=False):
     for group in firsts, seconds:  # in this order: a second look has a verdict already
         tell()
         for rule, before in group:
+            if (group is firsts and spent >= 1 and clock.monotonic() - began > FIRST_LOOKS_FOR
+                    and now - window(rule, _last_deadline(store, rule))[1] <= STALL_AFTER):
+                continue
             if group is firsts and spent < TELL_EACH_FOR:
                 begun = clock.monotonic()
                 tell()
