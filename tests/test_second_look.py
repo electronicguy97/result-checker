@@ -226,6 +226,34 @@ def test_a_file_that_is_being_saved(world):
     stays(world, "09:11", said=f"{NOT_SEEN} 결과.csv: 파일을 저장하는 중입니다.")
 
 
+def test_the_same_content_saved_again_during_the_look(world):
+    passed(world)
+    before = row(world)
+    world.during_wait = lambda: world.write("결과.csv", rows(5), at("09:01") + timedelta(seconds=5))
+    stays(world, "09:01")
+    assert row(world) == before, "nothing is settled while the file is being saved"
+    world.during_wait = None
+    stays(world, "09:06", "09:11")
+    assert row(world) == before
+
+
+def test_other_content_saved_during_the_look(world):
+    passed(world)
+    world.during_wait = lambda: world.write("결과.csv", b"", at("09:01") + timedelta(seconds=5))
+    stays(world, "09:01")
+    world.during_wait = None
+    stays(world, "09:06", said=f"{NOT_SEEN} 결과.csv: 마감 후에 수정된 파일입니다.")
+
+
+def test_a_file_that_is_being_saved_for_ten_minutes_after_the_deadline(world):
+    passed(world)
+    counter = iter(range(7, 99))
+    world.during_wait = lambda: world.write("결과.csv", rows(next(counter)), world.time)
+    stays(world, "09:01", "09:06")
+    assert NOT_SEEN not in row(world)["reason"]
+    stays(world, "09:11", said=f"{NOT_SEEN} 결과.csv: 파일을 저장하는 중입니다.")
+
+
 def test_a_file_that_disappears_during_the_look_is_looked_for_again(world):
     passed(world)
     world.during_wait = lambda: (world.folder / "결과.csv").unlink(missing_ok=True)

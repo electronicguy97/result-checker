@@ -433,8 +433,8 @@ def _second_verdict(store, rule, last, before):
     accepted = same_name.get(os.path.normcase(last["file"]))
     if accepted in current:
         found = _judge(rule, accepted, current[accepted], before, deadline, {}, last["sha"])
-        if found.outcome == "same":
-            return found, False
+        if found.outcome in ("same", "busy"):  # while it is busy its content, which may be the same, is not known
+            return found, found.outcome == "busy"
         if _mtime(current[accepted]) > deadline:
             return Verdict("unknown", f"{accepted}: 마감 후에 수정된 파일입니다."), False
         if found.outcome != "fail" and not found.broken:
