@@ -69,11 +69,11 @@ Windows PC에서 AI 봇이나 예약 작업을 돌리고, 결과가 매일 또�
 
 ## 내려받기
 
-[ResultChecker-0.1.1.zip](../../releases/latest) (압축 27.8MB, 풀면 약 66MB)
+[ResultChecker-0.2.0.zip](../../releases/latest) (압축 27.9MB, 풀면 약 66MB)
 
-열리는 페이지의 Assets에서 ResultChecker-0.1.1.zip을 받으세요. Source code 파일은 프로그램이 아닙니다.
+열리는 페이지의 Assets에서 ResultChecker-0.2.0.zip을 받으세요. Source code 파일은 프로그램이 아닙니다.
 
-SHA-256: `e84201b21fc8f3b1b33d8d1f7aca89838b423d8070519f7660e7a92766730f8a` (확인하려면 PowerShell에서 `Get-FileHash 파일이름`)
+SHA-256: `9e36b1c250b70c577e38e94ee5b1d435187b7ca7296f2ba10f8f0d93852556cb` (확인하려면 PowerShell에서 `Get-FileHash 파일이름`)
 
 코드 서명이 없어 처음 실행할 때 Windows 경고가 뜹니다. 회사 PC는 담당자 허락을 받고 쓰세요. 설치 방법은 [설치 안내](INSTALL.ko.md)에 있습니다.
 

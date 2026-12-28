@@ -33,7 +33,7 @@ Every day at 18:00 you get a "점검 중" (Checking) notification. If it doesn't
 
 ## 5. Remove it
 
-1. Turn off automatic checking with the switch at the top right. This removes the scheduled task and the Start menu shortcut.
+1. Turn off automatic checking with the switch at the bottom left. This removes the scheduled task and the Start menu shortcut.
 2. Close the app and delete the `결과확인도구` folder, along with the `licenses` folder, the text file, and the zip that came with it.
 3. To remove your rules and history too, delete the `%LOCALAPPDATA%\ResultChecker` folder.
 
