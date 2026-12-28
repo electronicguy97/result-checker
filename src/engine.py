@@ -20,6 +20,7 @@ LATE_RESULT = timedelta(hours=3)
 DAY_NAMES = "월화수목금토일"
 # How the texts kept with store.set_waiting begin. flow.py tells them apart by these.
 NO_FILE_YET, AT_DEADLINE, AGAIN = "아직 새 파일이 없습니다.", "마감에 맞춰 점검합니다.", "마감이 지나 다시 점검하고 있습니다."
+NO_FOLDER = "폴더를 열 수 없습니다. 폴더가 없거나 권한이 없습니다."
 
 
 class Clock:
@@ -29,7 +30,7 @@ class Clock:
 
 @dataclass
 class Verdict:
-    outcome: str  # pass | fail | unknown | busy
+    outcome: str  # pass | fail | unknown | busy | same (content that is not new)
     reason: str
     checked: list = field(default_factory=list)
     file: str | None = None
@@ -38,6 +39,7 @@ class Verdict:
     banned_found: list = field(default_factory=list)
     late: bool = False
     modified: datetime | None = None
+    broken: bool = False  # unknown, because the file itself is damaged
 
 
 def when(moment, now):
@@ -73,17 +75,21 @@ def _interval_start(rule, previous, deadline):
     return previous + LATE_RESULT if previous + LATE_RESULT < deadline else previous
 
 
+def _start(rule, previous, deadline):
+    if previous:
+        return _interval_start(rule, previous, deadline)
+    start = rule.created_at  # the first interval of a new rule
+    if rule.hours:
+        start = max(start, deadline - timedelta(hours=rule.hours))
+    return start
+
+
 def window(rule, last_deadline):
     """(start, deadline) of the next deadline that has no result yet."""
     skipped = datetime.fromisoformat(rule.skipped) if rule.skipped else None
     previous = max(filter(None, (last_deadline, skipped)), default=None)
     deadline = next_deadline(rule, max(previous or rule.created_at, rule.schedule_from))
-    if previous:
-        return _interval_start(rule, previous, deadline), deadline
-    start = rule.created_at  # the first interval of a new rule
-    if rule.hours:
-        start = max(start, deadline - timedelta(hours=rule.hours))
-    return start, deadline
+    return _start(rule, previous, deadline), deadline
 
 
 def looks_late(rule, modified):
@@ -203,50 +209,61 @@ def _mtime(stat):
     return datetime.fromtimestamp(stat[1] / 1e9)
 
 
+def _not_new(rule, known):
+    return known if rule.check_new and not rule.allow_same else {}
+
+
+def _judge(rule, name, stat, before, deadline, known, passed=None):
+    """The verdict on one file. known: the content that is not new. passed: a fingerprint, from before the rule was
+    perhaps edited to read the file in another way."""
+    if before.get(name) != stat:
+        return Verdict("busy", f"{name}: 파일을 저장하는 중입니다.", file=name)
+    try:
+        data, stat_now = files.read_bytes(os.path.join(rule.folder, name))
+        if stat_now != stat:
+            raise Busy("파일을 저장하는 중입니다.")
+        sha = files.fingerprint(data, rule.kind)
+        if sha in known or passed and passed in (files.fingerprint(data, kind) for kind in ("file", "excel")):
+            return Verdict("same", "", file=name, sha=sha)
+        verdict = check_content(rule, data)
+    except Busy as e:
+        return Verdict("busy", f"{name}: {e}", file=name)
+    except Unreadable as e:
+        return Verdict("unknown", f"{name}: {e}", file=name, broken=isinstance(e, files.Broken))
+    verdict.file, verdict.sha, verdict.modified = name, sha, _mtime(stat)
+    if verdict.outcome == "pass":
+        rows = "" if verdict.rows is None else f", {verdict.rows:,}행"
+        verdict.reason = f"{when(verdict.modified, deadline)} 수정{rows}: {name}"
+        if rule.check_new:
+            verdict.checked.insert(0, "새 파일" + (" (같은 내용 허용)" if rule.allow_same else ""))
+        if rule.opaque:
+            verdict.checked.append("내용 점검 안 함")
+    else:
+        verdict.reason = f"{name}: {verdict.reason}"
+    return verdict
+
+
 def evaluate(rule, start, deadline, now, before, known):
     """Judge the newest new result in (start, deadline]. before is the snapshot taken 10 seconds ago."""
     try:
         current = files.snapshot(rule.folder, rule.pattern)
     except OSError:
-        return Verdict("unknown", "폴더를 열 수 없습니다. 폴더가 없거나 권한이 없습니다.")
+        return Verdict("unknown", NO_FOLDER)
 
     newest_first = sorted(current, key=lambda n: current[n][1], reverse=True)
     still_moving = stale = None
     for name in newest_first:
         modified = _mtime(current[name])
-        path = os.path.join(rule.folder, name)
         if rule.check_new and modified <= start:
             break
         if rule.check_new and modified > deadline:
             if now <= deadline + STALL_AFTER and before.get(name) != current[name]:
                 still_moving = name
             continue
-        if before.get(name) != current[name]:
-            return Verdict("busy", f"{name}: 파일을 저장하는 중입니다.", file=name)
-        try:
-            data, stat = files.read_bytes(path)
-            if stat != current[name]:
-                raise Busy("파일을 저장하는 중입니다.")
-            sha = files.fingerprint(data, rule.kind)
-            if rule.check_new and not rule.allow_same and sha in known:
-                stale = stale or (name, *known[sha])
-                continue
-            verdict = check_content(rule, data)
-        except Busy as e:
-            return Verdict("busy", f"{name}: {e}", file=name)
-        except Unreadable as e:
-            return Verdict("unknown", f"{name}: {e}", file=name)
-        verdict.file, verdict.sha, verdict.modified = name, sha, modified
-        if verdict.outcome == "pass":
-            rows = "" if verdict.rows is None else f", {verdict.rows:,}행"
-            verdict.reason = f"{when(modified, deadline)} 수정{rows}: {name}"
-            if rule.check_new:
-                verdict.checked.insert(0, "새 파일" + (" (같은 내용 허용)" if rule.allow_same else ""))
-            if rule.opaque:
-                verdict.checked.append("내용 점검 안 함")
-        else:
-            verdict.reason = f"{name}: {verdict.reason}"
-        return verdict
+        verdict = _judge(rule, name, current[name], before, deadline, _not_new(rule, known))
+        if verdict.outcome != "same":
+            return verdict
+        stale = stale or (name, *known[verdict.sha])
 
     if still_moving:
         return Verdict("busy", f"{still_moving}: 파일을 저장하는 중입니다.", file=still_moving)
@@ -297,7 +314,8 @@ def run_check(store, clock=Clock, notify=None, scheduled=False):
     due = {}
     for rule in store.rules():
         last = store.last_result(rule.id)
-        if window(rule, last and last["deadline"])[0] <= now or _may_be_late(rule, last, now):
+        if (window(rule, last and last["deadline"])[0] <= now or _may_be_late(rule, last, now)
+                or _passed_early(store, rule, now)):
             due[rule.id] = (rule, _snapshot_or_empty(rule))
     if any(before for _, before in due.values()):
         clock.sleep(SETTLE_SECONDS)
@@ -340,9 +358,14 @@ def _unknown_notice(store, notify, now, unknown):
 def _settle(store, rule, before, now):
     """Record every deadline that can be decided now, oldest first."""
     recorded = []
+    early = _passed_early(store, rule, now)
+    reason = _look_again(store, rule, early, before, now) if early else ""
     last = store.last_result(rule.id)
     if _may_be_late(rule, last, now):
-        _note_late(store, rule, last, before, now)
+        with_late = _note_late(store, rule, last, before, now)
+        reason = reason and with_late
+    if reason:
+        recorded.append((rule, PROBLEM, reason))
     while True:
         start, deadline = window(rule, _last_deadline(store, rule))
         if start > now:
@@ -384,6 +407,83 @@ def _settle(store, rule, before, now):
             recorded.append((rule, state, reason))
 
 
+def _passed_early(store, rule, now):
+    """The result that passed before its deadline and is due for one more look, or None."""
+    last = store.last_result(rule.id, now)
+    if last is None or last["state"] != NORMAL or last["checked_at"] >= last["deadline"]:
+        return None
+    deadline = last["deadline"]
+    if now - deadline > STALL_AFTER or store.second_look_at(rule.id) == deadline:
+        return None
+    if f"{deadline:%H:%M}" != rule.time or deadline.weekday() not in rule.days:
+        return None  # an edit moved this deadline
+    if rule.baseline_at and datetime.fromisoformat(rule.baseline_at) > last["checked_at"]:
+        return None  # an edit moved the rule to other files; where the old one is was not kept
+    return last
+
+
+def _second_verdict(store, rule, last, before):
+    """(verdict, True if looking again in a few minutes may say more) on a result that had passed."""
+    deadline = last["deadline"]
+    try:
+        current = files.snapshot(rule.folder, rule.pattern)
+    except OSError:
+        return Verdict("unknown", NO_FOLDER), True
+    same_name = {os.path.normcase(name): name for name in [*before, *current]}
+    accepted = same_name.get(os.path.normcase(last["file"]))
+    if accepted in current:
+        found = _judge(rule, accepted, current[accepted], before, deadline, {}, last["sha"])
+        if found.outcome == "same":
+            return found, False
+        if _mtime(current[accepted]) > deadline:
+            return Verdict("unknown", f"{accepted}: 마감 후에 수정된 파일입니다."), False
+        if found.outcome != "fail" and not found.broken:
+            return found, found.outcome != "pass"
+    elif accepted:  # there ten seconds ago: perhaps about to be replaced
+        return Verdict("busy", f"{accepted}: 파일이 없어졌습니다."), True
+    else:
+        found = Verdict("gone", "")
+
+    known = store.known(rule.id)
+    known.pop(last["sha"], None)  # under another name it is still this result
+    earlier = store.last_result(rule.id, deadline - timedelta(seconds=1))
+    skipped = datetime.fromisoformat(rule.skipped) if rule.skipped else deadline
+    start = _start(rule, max((d for d in (earlier and earlier["deadline"], skipped) if d and d < deadline), default=None),
+                   deadline)
+    unsure = False
+    for name in sorted(current, key=lambda n: current[n][1], reverse=True):
+        if name != accepted and start < _mtime(current[name]) <= deadline:
+            other = _judge(rule, name, current[name], before, deadline, _not_new(rule, known))
+            if other.outcome == "pass":
+                return other, False
+            unsure = unsure or other.outcome in ("busy", "unknown") and not other.broken
+    return found, unsure
+
+
+def _look_again(store, rule, last, before, now):
+    """Look once more, just after the deadline, at a file that passed before it. Returns the reason of a new problem."""
+    try:
+        found, again = _second_verdict(store, rule, last, before)
+    except Exception as e:
+        store.log(now, rule.id, "점검 오류", repr(e))
+        found, again = Verdict("busy", "점검 중 오류가 발생하여 판정하지 못했습니다."), True
+    if again and now - last["deadline"] < RETRY_LIMIT:
+        return ""
+    if found.outcome == "same":
+        store.second_look(last, now, NORMAL, last["reason"])
+    elif found.outcome == "pass":
+        store.second_look(last, now, NORMAL, found.reason, found)
+    elif found.outcome == "gone":
+        store.second_look(last, now, NORMAL, f"{last['reason']}. 마감 때 다시 점검했을 때는 파일이 없었습니다.")
+    elif found.outcome == "fail" or found.broken:
+        reason = f"{found.reason} 마감 전 점검에서는 정상이었습니다."
+        if store.second_look(last, now, PROBLEM, reason, found):
+            return reason
+    else:
+        store.second_look(last, now, NORMAL, f"{last['reason']}. 마감 때 다시 점검하지 못했습니다. {found.reason}")
+    return ""
+
+
 def _may_be_late(rule, last, now):
     """A problem just past its deadline may still get its result late (not for a user-set interval)."""
     return (
@@ -394,8 +494,10 @@ def _may_be_late(rule, last, now):
 
 def _note_late(store, rule, last, before, now):
     """Add "came late" to the reason of a problem. The state stays a problem. Returns the reason."""
+    known = store.known(rule.id)
+    known.pop(last["sha"], None)  # what had passed before it was damaged counts when it comes again
     try:
-        found = evaluate(rule, last["deadline"], last["deadline"] + LATE_RESULT, now, before, store.known(rule.id))
+        found = evaluate(rule, last["deadline"], last["deadline"] + LATE_RESULT, now, before, known)
     except Exception as e:
         store.log(now, rule.id, "점검 오류", repr(e))
         return last["reason"]

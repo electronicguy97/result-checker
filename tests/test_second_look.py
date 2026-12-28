@@ -1,0 +1,484 @@
+"""The look after the deadline at a result that passed before it. Times are virtual; files are real but temporary."""
+
+import os
+import sqlite3
+from dataclasses import replace
+from datetime import timedelta
+
+import openpyxl
+import pytest
+
+import engine
+import files
+import flow
+from conftest import DEADLINE, at, exclusive_handle
+from store import Store
+from test_engine import HEAD, daily, excel, rows
+
+NORMAL, PROBLEM = "정상", "문제 있음"
+GONE, NOT_SEEN = "마감 때 다시 점검했을 때는 파일이 없었습니다.", "마감 때 다시 점검하지 못했습니다."
+
+
+def passed(world, name="결과.csv", content=None, pattern=None, made="08:40", **kw):
+    """A rule whose result passed at 08:45, 15 minutes before its deadline."""
+    rule = world.rule(pattern or "*." + name.split(".")[1], **kw)
+    world.write(name, rows(5) if content is None else content, at(made))
+    assert [state for state, _ in world.check(at("08:45"))] == [NORMAL]
+    return rule
+
+
+def row(world):
+    [found] = world.store.db.execute("SELECT * FROM results WHERE deadline=?", (DEADLINE.isoformat(),))
+    return dict(found)
+
+
+def stays(world, *times, said=""):
+    """No check at these times reports anything, and the result stays normal."""
+    for when in times or ("09:01",):
+        assert world.check(at(when)) == []
+    assert row(world)["state"] == NORMAL and world.notices == []
+    assert said in row(world)["reason"]
+
+
+def becomes_a_problem(world, *expected, when="09:01"):
+    [(state, reason)] = world.check(at(when))
+    assert state == PROBLEM == row(world)["state"] and reason == row(world)["reason"]
+    for text in expected:
+        assert text in reason
+    assert [title for title, _ in world.notices] == ["문제 있음: 시험"]
+    assert row(world)["checked_at"] == world.time.isoformat()
+    for later in ("09:06", "09:11", "09:16", "12:05"):
+        assert world.check(at(later)) == []
+    assert len(world.notices) == 1, "said once"
+    return reason
+
+
+# --- the same file --------------------------------------------------------------------
+
+def test_an_unchanged_file_changes_nothing(world):
+    passed(world)
+    before = row(world), world.store.known(1)
+    stays(world, "09:01", "09:06", "09:11")
+    assert (row(world), world.store.known(1)) == before
+
+
+@pytest.mark.parametrize("touched", [at("08:55"), DEADLINE + timedelta(seconds=30)])
+def test_a_file_with_only_a_new_time_changes_nothing(world, touched):
+    passed(world)
+    before = row(world)
+    os.utime(world.folder / "결과.csv", (touched.timestamp(),) * 2)
+    stays(world, "09:01", "09:06")
+    assert row(world) == before
+
+
+def test_changed_content_that_passes_is_taken_over(world):
+    passed(world)
+    world.write("결과.csv", rows(9), at("08:55"))
+    stays(world, said="08:55 수정, 9행: 결과.csv")
+    new = row(world)
+    assert new["row_count"] == 9 and new["sha"] == files.fingerprint(rows(9).encode(), "csv")
+    os.utime(world.folder / "결과.csv", (at("08:50", 15).timestamp(),) * 2)
+    [(state, reason)] = world.check(at("09:01", 15))
+    assert state == PROBLEM and "수정 시각만 바뀌고 내용은 이전과 같습니다." in reason, "not new on the next day"
+
+
+@pytest.mark.parametrize("content,kw,reason", [
+    (b"", {}, "결과.csv: 빈 파일입니다(0바이트)."),
+    (HEAD, {}, "머리글만 있고 내용이 없습니다."),
+    (rows(2), {"min_rows": 3}, "2행으로 최소 3행보다 적습니다."),
+    ("이름\n가\n", {"columns": ["매출"]}, "없는 열: 매출."),
+    (rows(5) + "x,PENDING_DELIVERY_NOTICE,1\n", {}, "AI 봇 오류 문구가 있습니다."),
+])
+def test_a_file_that_no_longer_meets_the_conditions(world, content, kw, reason):
+    passed(world, **kw)
+    world.write("결과.csv", content, at("08:55"))
+    becomes_a_problem(world, reason, "마감 전 점검에서는 정상이었습니다.")
+    assert row(world)["file"] == "결과.csv" and flow.rule_status(world.store, world.store.rule(1), world.time, True).to_do
+
+
+@pytest.mark.parametrize("name,good,bad", [
+    ("결과.xlsx", excel(5), b"broken"),
+    ("결과.csv", rows(5), (HEAD + '1,"열린 따옴표,3\n').encode()),
+    ("결과.txt", "끝났습니다", b"\x00\x01\x02\xff\xfe" * 20),
+])
+def test_a_broken_file(world, name, good, bad):
+    passed(world, name, good)
+    world.write(name, bad, at("08:55"))
+    becomes_a_problem(world, "손상")
+
+
+def test_a_sheet_that_disappeared(world):
+    passed(world, "결과.xlsx", excel(5), sheet="요약")
+    book = openpyxl.Workbook()
+    book.active.append(["x"])
+    book.save(world.folder / "결과.xlsx")
+    os.utime(world.folder / "결과.xlsx", (at("08:55").timestamp(),) * 2)
+    becomes_a_problem(world, "'요약' 시트가 없습니다.")
+
+
+def test_a_file_changed_after_the_deadline_says_nothing_about_it(world):
+    passed(world)
+    before = row(world)
+    world.write("결과.csv", b"", at("09:00") + timedelta(seconds=20))
+    stays(world, "09:01", "09:06", "09:11", said=f"{NOT_SEEN} 결과.csv: 마감 후에 수정된 파일입니다.")
+    assert {**row(world), "reason": before["reason"]} == before
+
+
+def test_a_file_changed_exactly_at_the_deadline_counts(world):
+    passed(world)
+    world.write("결과.csv", b"", DEADLINE)
+    becomes_a_problem(world, "빈 파일입니다")
+
+
+# --- a file that is gone, and other files ------------------------------------------------
+
+def test_a_file_that_is_gone(world):
+    passed(world)
+    before = row(world)
+    (world.folder / "결과.csv").unlink()
+    stays(world, "09:01", "09:06", said=GONE)
+    assert row(world)["reason"] == before["reason"] + ". " + GONE
+    assert {**row(world), "reason": before["reason"]} == before
+
+
+@pytest.mark.parametrize("first", ["empty", "gone"])
+def test_another_new_file_of_the_same_interval(world, first):
+    passed(world, "결과_1.csv", pattern="결과_*.csv")
+    if first == "gone":
+        (world.folder / "결과_1.csv").unlink()
+    else:
+        world.write("결과_1.csv", b"", at("08:58"))
+    world.write("결과_2.csv", rows(7), at("08:55"))
+    world.write("결과_3.csv", HEAD, at("08:56"))  # newer, but it fails
+    stays(world, "09:01", "09:06", said="08:55 수정, 7행: 결과_2.csv")
+    assert (row(world)["file"], row(world)["row_count"]) == ("결과_2.csv", 7)
+    assert "결과_2.csv" in [name for name, _ in world.store.known(1).values()]
+
+
+def test_a_renamed_result_is_still_the_result(world):
+    passed(world, "결과_1.csv", pattern="결과_*.csv")
+    os.rename(world.folder / "결과_1.csv", world.folder / "결과_최종.csv")
+    stays(world, said="08:40 수정, 5행: 결과_최종.csv")
+
+
+@pytest.mark.parametrize("name,when", [
+    ("결과_옛.csv", at("11:00", 13)),  # before the rule
+    ("결과_뒤.csv", at("09:00") + timedelta(seconds=30)),
+])
+def test_a_file_outside_the_interval_does_not_help(world, name, when):
+    world.write("결과_옛.csv", rows(3, "old"), at("11:00", 13))
+    passed(world, "결과_1.csv", pattern="결과_*.csv")
+    world.write("결과_1.csv", b"", at("08:55"))
+    world.write(name, rows(7), when)
+    [(state, reason)] = world.check(at("09:01"))
+    assert state == PROBLEM and "결과_1.csv: 빈 파일입니다" in reason
+    assert ("늦게 생성" in reason) == (name == "결과_뒤.csv")
+
+
+def test_late_result_of_the_day_before_does_not_help(world):
+    world.rule("결과_*.csv")
+    assert daily(world, 14) == [PROBLEM]
+    world.write("결과_14.csv", rows(3, "late"), at("11:00"))
+    world.write("결과_15.csv", rows(5), at("08:40", 15))
+    assert [s for s, _ in world.check(at("08:45", 15))] == [NORMAL]
+    world.write("결과_15.csv", b"", at("08:50", 15))
+    assert [s for s, _ in world.check(at("09:01", 15))] == [PROBLEM]
+
+
+def test_an_older_result_copied_under_a_new_name_does_not_help(world):
+    world.write("결과_옛.csv", rows(3, "old"), at("11:00", 13))
+    passed(world, "결과_1.csv", pattern="결과_*.csv")
+    world.write("결과_1.csv", b"", at("08:55"))
+    world.write("결과_복사.csv", rows(3, "old"), at("08:56"))
+    becomes_a_problem(world, "결과_1.csv: 빈 파일입니다")
+
+
+# --- what cannot be seen --------------------------------------------------------------------
+
+def test_a_locked_file(world):
+    passed(world)
+    release = exclusive_handle(world.folder / "결과.csv")
+    try:
+        before = row(world)
+        stays(world, "09:01", "09:06")
+        assert row(world) == before, "looks again for ten minutes"
+        stays(world, "09:11", "09:16", said=f"{NOT_SEEN} 결과.csv: 다른 프로그램에서 사용 중인 파일입니다.")
+    finally:
+        release()
+
+
+def test_a_locked_file_that_is_released_in_time(world):
+    passed(world)
+    world.write("결과.csv", b"", at("08:55"))
+    release = exclusive_handle(world.folder / "결과.csv")
+    stays(world, "09:01")
+    release()
+    becomes_a_problem(world, "빈 파일입니다", when="09:06")
+
+
+def test_a_file_that_is_being_saved(world):
+    passed(world)
+    world.write("결과.csv", rows(6), at("08:55"))
+    counter = iter(range(7, 99))
+    world.during_wait = lambda: world.write("결과.csv", rows(next(counter)), at("08:59"))
+    stays(world, "09:01", "09:06")
+    assert NOT_SEEN not in row(world)["reason"]
+    stays(world, "09:11", said=f"{NOT_SEEN} 결과.csv: 파일을 저장하는 중입니다.")
+
+
+def test_a_file_that_disappears_during_the_look_is_looked_for_again(world):
+    passed(world)
+    world.during_wait = lambda: (world.folder / "결과.csv").unlink(missing_ok=True)
+    stays(world, "09:01")
+    assert GONE not in row(world)["reason"], "it may be about to be replaced"
+    stays(world, "09:06", said=GONE)
+
+
+def test_a_folder_that_cannot_be_opened_is_not_a_missing_file(world):
+    passed(world)
+    os.rename(world.folder, world.folder.with_name("옮김"))
+    stays(world, "09:01", "09:06")
+    stays(world, "09:11", said=f"{NOT_SEEN} 폴더를 열 수 없습니다.")
+    assert GONE not in row(world)["reason"]
+
+
+@pytest.mark.parametrize("message", ["파일을 열 수 없습니다. 권한이 없거나 접근에 실패했습니다.", "50MB를 초과하는 파일입니다."])
+def test_a_file_that_cannot_be_read_is_not_broken(world, monkeypatch, message):
+    passed(world)
+    if "50MB" in message:
+        world.write("결과.csv", rows(9), at("08:55"))
+        monkeypatch.setattr(files, "MAX_BYTES", 100)
+    else:
+        def refuse(path):
+            raise files.Unreadable(message)
+        monkeypatch.setattr(files, "read_bytes", refuse)
+    stays(world, "09:01", "09:06")
+    stays(world, "09:11", said=f"{NOT_SEEN} 결과.csv: {message}")
+
+
+@pytest.mark.parametrize("source", ["gone", "broken", "locked"])
+def test_a_source_that_cannot_be_read_is_not_a_broken_result(world, source):
+    path = world.write("원본.xlsx", excel(5), at("08:00"), world.other)
+    passed(world, source=str(path))
+    world.write("결과.csv", rows(6), at("08:55"))
+    release = lambda: None  # noqa: E731
+    if source == "gone":
+        path.unlink()
+    elif source == "broken":
+        path.write_bytes(b"broken")
+    else:
+        release = exclusive_handle(path)
+    try:
+        stays(world, "09:01", "09:06")
+        stays(world, "09:11", said=f"{NOT_SEEN} 결과.csv: 원본 파일을 확인하지 못했습니다.")
+    finally:
+        release()
+
+
+def test_a_password_is_no_damage(world):
+    passed(world, "결과.xlsx", excel(5))
+    world.write("결과.xlsx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(500) + "EncryptedPackage".encode("utf-16-le"), at("08:55"))
+    stays(world, "09:01", "09:06")
+    stays(world, "09:11", said=NOT_SEEN)
+
+
+def test_an_error_of_the_program_is_not_a_problem_of_the_file(world, monkeypatch):
+    passed(world)
+    world.write("결과.csv", rows(6), at("08:55"))
+    monkeypatch.setattr(engine, "check_content", lambda *a: 1 / 0)
+    stays(world, "09:01", "09:06")
+    stays(world, "09:11", said=NOT_SEEN)
+
+
+def test_an_empty_result_next_to_a_locked_new_file(world):
+    passed(world, "결과_1.csv", pattern="결과_*.csv")
+    world.write("결과_1.csv", b"", at("08:55"))
+    release = exclusive_handle(world.write("결과_2.csv", rows(7), at("08:56")))
+    try:
+        stays(world, "09:01", "09:06")
+        becomes_a_problem(world, "결과_1.csv: 빈 파일입니다", when="09:11")
+    finally:
+        release()
+
+
+# --- when, and how often -----------------------------------------------------------------------
+
+@pytest.mark.parametrize("when,looks", [("09:00", True), ("09:14", True), ("09:16", False), ("14:00", False)])
+def test_only_within_fifteen_minutes(world, when, looks):
+    passed(world)
+    before = row(world)
+    world.write("결과.csv", b"", at("08:55"))
+    got = world.check(at(when))
+    assert [s for s, _ in got] == [PROBLEM] * looks and (row(world) == before) != looks
+    assert len(world.notices) == looks
+
+
+def test_a_computer_that_was_off_for_days_leaves_old_results_alone(world):
+    passed(world)
+    before = row(world)
+    world.write("결과.csv", b"", at("08:55"))
+    assert [state for state, _ in world.check(at("14:00", 17))] == ["확인 불가"] * 3
+    assert row(world) == before
+
+
+def test_only_once_for_each_deadline(world):
+    passed(world)
+    stays(world, "09:01")
+    before = row(world)
+    world.write("결과.csv", b"", at("08:59"))  # a wrong clock or a restored file: too late
+    stays(world, "09:06")
+    assert row(world) == before
+    world.write("결과.csv", rows(8), at("08:40", 15))
+    assert [s for s, _ in world.check(at("08:45", 15))] == [NORMAL]
+    world.write("결과.csv", b"", at("08:55", 15))
+    assert [s for s, _ in world.check(at("09:01", 15))] == [PROBLEM], "the next deadline has its own look"
+
+
+def test_two_checks_at_the_same_time_notify_once(world, tmp_path):
+    passed(world)
+    world.write("결과.csv", b"", at("08:55"))
+    other, nested = Store(str(tmp_path / "data")), []
+
+    def second():  # the other check runs through while this one waits
+        world.during_wait = None
+        nested.extend(engine.run_check(other, world, lambda *a: world.notices.append(a)))
+    world.during_wait = second
+    world.time = at("09:01")
+    first = engine.run_check(world.store, world, lambda *a: world.notices.append(a))
+    other.close()
+    assert [state for _, state, _ in nested] == [PROBLEM] and first == [] and len(world.notices) == 1
+
+
+def test_two_checks_that_judged_before_either_wrote(world, tmp_path):
+    rule = passed(world)
+    world.write("결과.csv", b"", at("08:55"))
+    before, other = engine._snapshot_or_empty(rule), Store(str(tmp_path / "data"))
+    real, nested = world.store.second_look, []
+
+    def late(*a):
+        nested.extend(engine._settle(other, rule, before, at("09:01")))
+        return real(*a)
+    world.store.second_look = late
+    assert engine._settle(world.store, rule, before, at("09:01")) == [] and [s for _, s, _ in nested] == [PROBLEM]
+    other.close()
+
+
+def test_a_deadline_with_the_new_condition_off_is_judged_once(world):
+    world.rule(check_new=False)
+    world.write("결과.csv", rows(5), at("08:40"))
+    assert world.check(at("08:45")) == [] and "마감에 맞춰" in world.store.waiting(1)
+    assert [s for s, _ in world.check(at("09:01"))] == [NORMAL]
+    world.write("결과.csv", b"", at("08:59"))
+    stays(world, "09:06")
+
+
+def test_a_result_first_judged_after_the_deadline_is_not_looked_at_again(world):
+    world.rule()
+    world.write("결과.csv", rows(5), at("08:40"))
+    assert [s for s, _ in world.check(at("09:01"))] == [NORMAL]
+    world.write("결과.csv", b"", at("08:59"))
+    stays(world, "09:06")
+
+
+def test_an_interval_that_starts_at_the_deadline(world):
+    """With 24 hours the next result can pass while the last one is still being looked at."""
+    passed(world, "결과_1.csv", pattern="결과_*.csv", hours=24)
+    world.write("결과_1.csv", b"", at("08:55"))
+    release = exclusive_handle(world.folder / "결과_1.csv")
+    world.write("결과_2.csv", rows(7), at("09:00") + timedelta(seconds=20))
+    assert [s for s, _ in world.check(at("09:01"))] == [NORMAL] and world.last()["deadline"] == at("09:00", 15)
+    release()
+    becomes_a_problem(world, "결과_1.csv: 빈 파일입니다", when="09:06")
+    assert world.last()["state"] == NORMAL
+
+
+# --- what follows ---------------------------------------------------------------------------------
+
+def test_the_same_content_can_still_come_late(world):
+    """The bot is run again and makes what had passed before it was destroyed."""
+    passed(world)
+    world.write("결과.csv", b"", at("08:55"))
+    assert [s for s, _ in world.check(at("09:01"))] == [PROBLEM]
+    world.write("결과.csv", rows(5), at("09:20"))
+    assert world.check(at("09:21")) == []
+    last = world.last()
+    assert last["state"] == PROBLEM and last["late_file"] == "결과.csv" and "늦게 생성됐습니다" in last["reason"]
+    assert daily(world, 15) == [PROBLEM], "and it does not cover the next day"
+
+
+def test_marking_and_the_next_interval_work_as_before(world):
+    rule = passed(world, "결과_1.csv", pattern="결과_*.csv")
+    world.write("결과_1.csv", b"", at("08:55"))
+    world.check(at("09:01"))
+    last = world.last()
+    world.store.toggle_false_alarm(last["id"], at("09:02"))
+    assert world.last()["false_alarm_at"] and flow.rule_status(world.store, rule, at("09:03"), True).false_alarm
+    assert engine.window(rule, last["deadline"]) == (at("12:00"), at("09:00", 15))
+    world.write("결과_2.csv", rows(6), at("08:40", 15))
+    assert daily(world, 15) == [NORMAL]
+    assert len(world.notices) == 1
+
+
+# --- a rule that was changed between the two looks ----------------------------------------------------
+
+def edited(world, rule, when="08:50", **changes):
+    engine.save_rule(world.store, replace(world.store.rule(rule.id), **changes), at(when))
+
+
+def test_new_conditions_do_not_judge_an_unchanged_file(world):
+    edited(world, passed(world), min_rows=100)
+    stays(world, "09:01", "09:06")
+    assert NOT_SEEN not in row(world)["reason"]
+
+
+def test_a_changed_file_is_judged_by_the_conditions_of_now(world):
+    edited(world, passed(world), min_rows=100)
+    world.write("결과.csv", rows(50), at("08:55"))
+    becomes_a_problem(world, "50행으로 최소 100행보다 적습니다.")
+
+
+@pytest.mark.parametrize("kind", ["csv", "file"])
+def test_reading_the_same_file_in_another_way_does_not_change_it(world, kind):
+    edited(world, passed(world, "결과.xlsx", excel(5)), kind=kind)
+    before = row(world)
+    stays(world, "09:01", "09:11")
+    assert row(world) == before
+
+
+def test_another_folder_or_name_is_not_a_missing_file(world):
+    rule = passed(world)
+    before = row(world)
+    edited(world, rule, folder=str(world.other))
+    stays(world, "09:01", "09:11")
+    assert row(world) == before
+
+
+@pytest.mark.parametrize("changes", [{"time": "09:05"}, {"time": "08:55"}, {"days": [0, 1]}])
+def test_a_deadline_the_rule_no_longer_has(world, changes):
+    rule = passed(world)
+    before = row(world)
+    edited(world, rule, **changes)
+    world.write("결과.csv", b"", at("08:52"))
+    stays(world, "09:01", "09:06", "09:11")
+    assert row(world) == before
+
+
+def test_turning_off_the_new_condition_does_not_skip_the_look(world):
+    edited(world, passed(world), check_new=False)
+    world.write("결과.csv", b"", at("08:55"))
+    becomes_a_problem(world, "빈 파일입니다")
+
+
+def test_a_deleted_rule_is_silent(world):
+    passed(world)
+    world.write("결과.csv", b"", at("08:55"))
+    world.store.delete_rule(1, at("08:56"))
+    assert world.check(at("09:01")) == [] and world.notices == []
+
+
+def test_the_mark_is_kept_in_the_settings(world):
+    passed(world)
+    stays(world)
+    db = sqlite3.connect(world.folder.parent / "data" / "data.db")
+    assert ("second_look_1", DEADLINE.isoformat()) in db.execute("SELECT * FROM settings").fetchall()
+    db.close()

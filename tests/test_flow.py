@@ -329,7 +329,7 @@ def reasons_in(module):
     tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) in (
-                "Busy", "Unreadable", "Verdict", "append"):
+                "Busy", "Unreadable", "Broken", "Verdict", "append"):
             for arg in node.args:
                 parts = arg.values if isinstance(arg, ast.JoinedStr) else [arg]
                 text = "".join(p.value if isinstance(p, ast.Constant) and isinstance(p.value, str) else "7" for p in parts)
@@ -341,7 +341,8 @@ def test_every_reason_leads_to_its_own_advice():
     no_file = [text for module in (engine, files) for text in reasons_in(module)
                if flow._to_do(f"빈 파일입니다.csv: {text}") == flow.NO_FILE_TO_DO]
     assert set(no_file) == {
-        "이름 조건에 맞는 파일이 없습니다.", "7 이름 조건에 맞는 파일이 없습니다.", "파일이 없어졌습니다."}
+        "이름 조건에 맞는 파일이 없습니다.", "7 이름 조건에 맞는 파일이 없습니다.", "파일이 없어졌습니다.",
+        "7: 파일이 없어졌습니다.", "7: 마감 후에 수정된 파일입니다."}, "the last two only explain a normal result"
 
 
 @pytest.mark.parametrize("reason,to_do", [  # saved by the version before the new wording

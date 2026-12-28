@@ -39,6 +39,10 @@ class Unreadable(Exception):
     """There is no basis for a verdict. The message is shown to the user."""
 
 
+class Broken(Unreadable):
+    """The whole file was read, but its form is damaged."""
+
+
 def norm(text):
     return unicodedata.normalize("NFC", text)
 
@@ -162,19 +166,19 @@ def decode(data):
         try:
             return data.decode("utf-16")
         except UnicodeDecodeError:
-            raise Unreadable("글자를 읽을 수 없습니다. 손상된 파일입니다.") from None
+            raise Broken("글자를 읽을 수 없습니다. 손상된 파일입니다.") from None
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as e:
         # Valid Korean UTF-8 up to a half-written last letter: cut off, not CP949.
         if e.reason == "unexpected end of data" and any(b >= 0x80 for b in data[:e.start]):
-            raise Unreadable("파일 끝이 잘려 있습니다.") from None
+            raise Broken("파일 끝이 잘려 있습니다.") from None
         try:
             text = data.decode("cp949")
         except UnicodeDecodeError:
-            raise Unreadable("글자를 읽을 수 없습니다. 손상됐거나 지원하지 않는 형식입니다.") from None
+            raise Broken("글자를 읽을 수 없습니다. 손상됐거나 지원하지 않는 형식입니다.") from None
     if "\0" in text:
-        raise Unreadable("글자를 읽을 수 없습니다. 손상됐거나 지원하지 않는 형식입니다.")
+        raise Broken("글자를 읽을 수 없습니다. 손상됐거나 지원하지 않는 형식입니다.")
     return text
 
 
@@ -210,7 +214,7 @@ def _csv_rows(text):
         return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True))
     except csv.Error as e:
         if "unexpected end of data" in str(e):
-            raise Unreadable("CSV 파일이 손상됐습니다. 닫히지 않은 따옴표가 있습니다.") from None
+            raise Broken("CSV 파일이 손상됐습니다. 닫히지 않은 따옴표가 있습니다.") from None
     # Loosely quoted but complete files are common; accept them.
     return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
 
@@ -275,9 +279,11 @@ def parse(data, kind, sheet=""):
         except KeyError as e:
             if sheet and e.args == (sheet,):
                 raise MissingSheet(sheet) from None
-            raise Unreadable("엑셀 파일을 열 수 없습니다. 손상됐거나 암호가 설정되어 있습니다.") from None
-        except Exception:
-            raise Unreadable("엑셀 파일을 열 수 없습니다. 손상됐거나 암호가 설정되어 있습니다.") from None
+            raise Broken("엑셀 파일을 열 수 없습니다. 손상됐거나 암호가 설정되어 있습니다.") from None
+        except Exception as e:
+            encrypted = data.startswith(b"\xd0\xcf\x11\xe0") and "EncryptedPackage".encode("utf-16-le") in data
+            raise (Unreadable if encrypted or isinstance(e, MemoryError) else Broken)(
+                "엑셀 파일을 열 수 없습니다. 손상됐거나 암호가 설정되어 있습니다.") from None
     text = decode(data)
     if kind == "csv":
         content = _table(_csv_rows(text))

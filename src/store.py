@@ -158,9 +158,37 @@ class Store:
             self.db.execute("UPDATE results SET reason=?, late_file=? WHERE id=?", (reason, verdict.file, result_id))
             self._accept(rule_id, verdict, now)
 
-    def last_result(self, rule_id):
+    def second_look(self, last, now, state, reason, verdict=None):
+        """Record what the look after the deadline found, once for each deadline. Without a verdict on a file only the
+        reason may change. Returns False if another run already did it."""
+        with self.db:
+            if not self.db.execute(
+                    "INSERT INTO settings VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value=excluded.value"
+                    " WHERE value<>excluded.value",
+                    (f"second_look_{last['rule_id']}", last["deadline"].isoformat())).rowcount:
+                return False
+            if verdict is None:
+                self.db.execute("UPDATE results SET reason=? WHERE id=?", (reason, last["id"]))
+                return True
+            # A problem keeps the fingerprint that had passed: that content may still come late (engine._note_late).
+            self.db.execute(
+                "UPDATE results SET state=?, reason=?, checked=?, checked_at=?, file=?, row_count=?, sha=?,"
+                " banned_found=? WHERE id=?",
+                (state, reason, ", ".join(verdict.checked), now.isoformat(), verdict.file, verdict.rows,
+                 verdict.sha if state == "정상" else last["sha"], ", ".join(verdict.banned_found), last["id"]))
+            if state == "정상":
+                self._accept(last["rule_id"], verdict, now)
+        return True
+
+    def second_look_at(self, rule_id):
+        """The deadline whose second look is done."""
+        return _dt(self.get(f"second_look_{rule_id}"))
+
+    def last_result(self, rule_id, until=datetime.max):
+        """The result of the latest deadline, or of the latest one up to a moment."""
         row = self.db.execute(
-            "SELECT * FROM results WHERE rule_id=? ORDER BY deadline DESC LIMIT 1", (rule_id,)).fetchone()
+            "SELECT * FROM results WHERE rule_id=? AND deadline<=? ORDER BY deadline DESC LIMIT 1",
+            (rule_id, until.isoformat())).fetchone()
         if row is None:
             return None
         return {**dict(row), "deadline": _dt(row["deadline"]), "checked_at": _dt(row["checked_at"])}
