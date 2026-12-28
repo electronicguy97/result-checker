@@ -837,6 +837,51 @@ def test_real_slow_writer_is_seen_while_the_file_is_still_open(tmp_path):
         bot.wait()
 
 
+@pytest.mark.parametrize("data,header,count", [
+    ('A,B;C;D\nfoo,"x;"""\n'.encode(), ["A", "B;C;D"], 1),  # more semicolons than commas in the first line
+    ('가,나\t다\t라\n1,"x\t"""\n'.encode(), ["가", "나\t다\t라"], 1),
+])
+def test_a_readable_csv_is_not_called_damaged(data, header, count):
+    content = files.parse(data, "csv")
+    assert (content.header, content.rows) == (header, count)
+
+
+@pytest.mark.parametrize("data", [
+    "가,나\n1,다".encode()[:-1], "가,나\n1,다".encode()[:-2], "\ufeffa,b\n1,다".encode()[:-1],
+    "a,b\n25°C·,다".encode()[:-1],  # only signs before the first Korean letter
+    '가,나;다\n1,"열린;3\n'.encode(), '가;나,다\n1,"열린;3\n'.encode(),  # the other delimiter would fit every line
+    '가\n"열린\n'.encode(),
+])
+def test_a_csv_that_was_cut_off_is_still_damaged(data):
+    with pytest.raises(files.Broken):
+        files.parse(data, "csv")
+
+
+@pytest.mark.parametrize("data", ["h\n채元".encode("cp949"), "café,가".encode()[:-1]])
+def test_a_text_that_can_be_either_is_neither_damaged_nor_fine(data):
+    data.decode("cp949")
+    with pytest.raises(files.Unreadable) as error:
+        files.parse(data, "csv")
+    assert not isinstance(error.value, files.Broken)
+
+
+@pytest.mark.parametrize("delimiter", [",", ";", "\t"])
+def test_every_place_where_a_csv_can_be_cut(delimiter):
+    lines = ['날짜|메모|금액', '1|"가,나;다"|3', '2|"그가 ""네"" 라고, 했다;"|4', '3|"두\n줄;,"|5', '']
+    whole = "\n".join(lines).replace("|", delimiter).encode()
+    for end in range(3, len(whole) + 1):
+        cut = whole[:end]
+        try:
+            damaged = cut.decode().count('"') % 2 == 1
+        except UnicodeDecodeError:
+            damaged = True
+        try:
+            files.parse(cut, "csv")
+            assert not damaged, cut
+        except files.Broken:
+            assert damaged, cut
+
+
 def test_try_it_now_checks_content_only(world):
     path = world.write("예시.csv", rows(5), at("08:50", 1))
     rule = Rule("시험", str(world.folder), "*.csv", example=str(path), kind="csv", min_rows=10)

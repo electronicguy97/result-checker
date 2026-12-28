@@ -170,13 +170,17 @@ def decode(data):
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as e:
-        # Valid Korean UTF-8 up to a half-written last letter: cut off, not CP949.
-        if e.reason == "unexpected end of data" and any(b >= 0x80 for b in data[:e.start]):
+        # Valid UTF-8 up to a half-written last letter was cut off. But a short CP949 text can look like it: a pair of its
+        # bytes reads as an accented letter, never as a Korean one (or as the mark that UTF-8 files may begin with).
+        whole = data[:len(data) - len(e.object) + e.start].decode("utf-8") if e.reason == "unexpected end of data" else ""
+        if any(c >= "\u0800" or c >= "\x80" and not c.isalpha() for c in whole):
             raise Broken("파일 끝이 잘려 있습니다.") from None
         try:
             text = data.decode("cp949")
         except UnicodeDecodeError:
             raise Broken("글자를 읽을 수 없습니다. 손상됐거나 지원하지 않는 형식입니다.") from None
+        if not whole.isascii():  # either of the two, so neither damaged nor fine
+            raise Unreadable("글자를 읽을 수 없습니다. 손상됐거나 지원하지 않는 형식입니다.") from None
     if "\0" in text:
         raise Broken("글자를 읽을 수 없습니다. 손상됐거나 지원하지 않는 형식입니다.")
     return text
@@ -214,6 +218,13 @@ def _csv_rows(text):
         return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True))
     except csv.Error as e:
         if "unexpected end of data" in str(e):
+            for other in ",\t;" if text.count('"') % 2 == 0 else "":  # an odd one was never closed, however it is read
+                try:
+                    rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=other, strict=True))
+                except csv.Error:
+                    continue
+                if len(widths := {len(row) for row in rows if row}) == 1 and widths.pop() > 1:
+                    return rows  # the first line only looked as if it were divided in another way
             raise Broken("CSV 파일이 손상됐습니다. 닫히지 않은 따옴표가 있습니다.") from None
     # Loosely quoted but complete files are common; accept them.
     return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))

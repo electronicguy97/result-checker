@@ -424,6 +424,13 @@ def test_another_file_that_cannot_be_compared_leaves_it_open(world):
     stays(world, said=f"{NOT_SEEN} 결과_2.csv: {SOURCE_LATER}")
 
 
+def test_a_text_that_only_looks_cut_off_is_no_damage(world):
+    passed(world)
+    world.write("결과.csv", "h\n채元".encode("cp949"), at("08:58"))
+    stays(world, "09:01", "09:06")
+    stays(world, "09:11", said=f"{NOT_SEEN} 결과.csv: 글자를 읽을 수 없습니다.")
+
+
 def test_a_password_is_no_damage(world):
     passed(world, "결과.xlsx", excel(5))
     world.write("결과.xlsx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(500) + "EncryptedPackage".encode("utf-16-le"), at("08:55"))
