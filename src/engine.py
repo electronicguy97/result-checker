@@ -30,7 +30,7 @@ class Clock:
 
 @dataclass
 class Verdict:
-    outcome: str  # pass | fail | unknown | busy | same (content that is not new)
+    outcome: str  # pass | fail | unknown | busy | same (content that is not new) | older or gone (_second_verdict)
     reason: str
     checked: list = field(default_factory=list)
     file: str | None = None
@@ -425,6 +425,12 @@ def _passed_early(store, rule, now):
 def _second_verdict(store, rule, last, before):
     """(verdict, True if looking again in a few minutes may say more) on a result that had passed."""
     deadline = last["deadline"]
+    earlier = store.last_result(rule.id, deadline - timedelta(seconds=1))
+    skipped = datetime.fromisoformat(rule.skipped) if rule.skipped else deadline
+    start = _start(rule, max((d for d in (earlier and earlier["deadline"], skipped) if d and d < deadline), default=None),
+                   deadline)
+    known = store.known(rule.id)
+    known.pop(last["sha"], None)  # under another name it is still this result
     try:
         current = files.snapshot(rule.folder, rule.pattern)
     except OSError:
@@ -437,6 +443,8 @@ def _second_verdict(store, rule, last, before):
             return found, found.outcome == "busy"
         if _mtime(current[accepted]) > deadline:
             return Verdict("unknown", f"{accepted}: 마감 후에 수정된 파일입니다."), False
+        if found.outcome == "pass" and (found.modified <= start or found.sha in _not_new(rule, known)):
+            return replace(found, outcome="older"), False  # to accept it would make it an old one tomorrow
         if found.outcome != "fail" and not found.broken:
             return found, found.outcome != "pass"
     elif accepted:  # there ten seconds ago: perhaps about to be replaced
@@ -444,12 +452,6 @@ def _second_verdict(store, rule, last, before):
     else:
         found = Verdict("gone", "")
 
-    known = store.known(rule.id)
-    known.pop(last["sha"], None)  # under another name it is still this result
-    earlier = store.last_result(rule.id, deadline - timedelta(seconds=1))
-    skipped = datetime.fromisoformat(rule.skipped) if rule.skipped else deadline
-    start = _start(rule, max((d for d in (earlier and earlier["deadline"], skipped) if d and d < deadline), default=None),
-                   deadline)
     unsure = False
     for name in sorted(current, key=lambda n: current[n][1], reverse=True):
         if name != accepted and start < _mtime(current[name]) <= deadline:
@@ -475,6 +477,8 @@ def _look_again(store, rule, last, before, now):
         store.second_look(last, now, NORMAL, found.reason, found)
     elif found.outcome == "gone":
         store.second_look(last, now, NORMAL, f"{last['reason']}. 마감 때 다시 점검했을 때는 파일이 없었습니다.")
+    elif found.outcome == "older":
+        store.second_look(last, now, NORMAL, f"{last['reason']}. 마감 때 다시 점검했을 때는 이전 파일로 바뀌어 있었습니다.")
     elif found.outcome == "fail" or found.broken:
         reason = f"{found.reason} 마감 전 점검에서는 정상이었습니다."
         if store.second_look(last, now, PROBLEM, reason, found):

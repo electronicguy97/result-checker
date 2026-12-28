@@ -193,6 +193,70 @@ def test_an_older_result_copied_under_a_new_name_does_not_help(world):
     becomes_a_problem(world, "결과_1.csv: 빈 파일입니다")
 
 
+# --- an older file under the same name ------------------------------------------------------
+
+OLDER = "마감 때 다시 점검했을 때는 이전 파일로 바뀌어 있었습니다."
+
+
+def keeps_the_early_result(world, before, known):
+    stays(world, said=OLDER)
+    assert row(world) == {**before, "reason": f"{before['reason']}. {OLDER}"} and world.store.known(1) == known
+    stays(world, "09:06", "09:11")
+    assert row(world)["reason"].count(OLDER) == 1
+
+
+def test_a_file_from_before_the_interval_is_no_new_result(world):
+    passed(world, hours=1)
+    before, known = row(world), world.store.known(1)
+    world.write("결과.csv", rows(3, "old"), at("09:00", 13))  # copied back with its old time
+    keeps_the_early_result(world, before, known)
+    world.write("결과.csv", rows(3, "old"), at("08:50", 15))  # the bot really makes this one on the next day
+    assert world.check(at("09:01", 15)) == [(NORMAL, "08:50 수정, 3행: 결과.csv")] and world.notices == []
+
+
+def test_known_content_is_no_new_result(world):
+    world.write("결과.csv", rows(3, "old"), at("11:00", 13))
+    passed(world)
+    before, known = row(world), world.store.known(1)
+    world.write("결과.csv", rows(3, "old"), at("08:55"))
+    keeps_the_early_result(world, before, known)
+    world.write("결과.csv", rows(7), at("08:50", 15))
+    assert [s for s, _ in world.check(at("09:01", 15))] == [NORMAL]
+
+
+def test_the_result_of_the_day_before_is_no_new_result(world):
+    passed(world)
+    world.write("결과.csv", rows(9), at("08:55"))
+    stays(world, said="9행")  # taken over
+    world.write("결과.csv", rows(6), at("08:40", 15))
+    assert [s for s, _ in world.check(at("08:45", 15))] == [NORMAL]
+    world.write("결과.csv", rows(9), at("08:55", 15))
+    assert world.check(at("09:01", 15)) == []
+    assert world.last()["reason"] == f"08:40 수정, 6행: 결과.csv. {OLDER}" and world.last()["row_count"] == 6
+
+
+def test_known_content_is_taken_over_where_the_rule_allows_it(world):
+    world.write("결과.csv", rows(3, "old"), at("11:00", 13))
+    passed(world, allow_same=True)
+    world.write("결과.csv", rows(3, "old"), at("08:55"))
+    stays(world, said="08:55 수정, 3행: 결과.csv")
+
+
+@pytest.mark.parametrize("seconds,older", [(0, True), (1, False)])
+def test_where_the_interval_begins(world, seconds, older):
+    passed(world, hours=1)
+    world.write("결과.csv", rows(3), at("08:00") + timedelta(seconds=seconds))
+    stays(world, said=OLDER if older else "08:00 수정, 3행")
+
+
+@pytest.mark.parametrize("content,reason", [
+    (b"", "빈 파일입니다"), ((HEAD + '1,"열린,3\n').encode(), "손상"), (rows(3) + "PENDING_DELIVERY_NOTICE", "찾은 글자")])
+def test_an_older_file_that_is_bad_is_still_a_problem(world, content, reason):
+    passed(world, hours=1)
+    world.write("결과.csv", content, at("09:00", 13))
+    becomes_a_problem(world, reason)
+
+
 # --- what cannot be seen --------------------------------------------------------------------
 
 def test_a_locked_file(world):
