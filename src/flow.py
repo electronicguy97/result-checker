@@ -128,7 +128,7 @@ def name_doubt(draft):
 
 
 def new_draft(path, old=None):
-    """A rule for this example file. old is the draft it replaces: the user's other answers stay."""
+    """A rule for this example file. old is the draft it replaces: the user's other answers stay, see take_along."""
     folder, name = os.path.split(path)
     kind, (pattern, _) = files.kind_of(path), _suggested_name(path)
     if old and old.id is not None:
@@ -137,7 +137,14 @@ def new_draft(path, old=None):
     title = os.path.splitext(pattern)[0].replace("*", " ")
     title = " ".join(title.strip(" _-.").split()) or os.path.basename(folder) or name
     draft = Rule(title, folder, pattern, path, kind)
-    return replace(draft, days=old.days, time=old.time, hours=old.hours, push=old.push) if old else draft
+    return take_along(draft, old) if old else draft
+
+
+def take_along(draft, old, conditions=False):
+    """The draft for another example file with the answers of old that do not depend on the file. The conditions of a new
+    rule are about its file, too. An older rule keeps them, whatever file shows them. conditions: here they stay."""
+    parts = ("days", "time", "hours", *(FOLDED["conditions"][1] if conditions or draft.id is not None else ("push",)))
+    return replace(draft, **{part: getattr(old, part) for part in parts})
 
 
 def needs_example(store, draft, unread=False):

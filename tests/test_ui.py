@@ -362,6 +362,51 @@ def test_a_new_rule_takes_only_the_deadline_along_to_another_file(driver, world,
     assert saved.push and saved.name.startswith("나") and saved.kind == "csv"
 
 
+@pytest.mark.parametrize("meanwhile", ["fold", "fold twice", "the other file again", "the other file twice", "answer", "all"])
+@pytest.mark.parametrize("known", [False, True])
+def test_the_answers_for_one_file_never_get_to_another_that_is_read(driver, world, monkeypatch, meanwhile, known):
+    first = world.write("가_1.csv", "price,item\n1,2\n", at("08:42", 13))
+    second = world.write("나_1.csv", "time,id\n3,4\n", at("08:42", 13))
+    app = driver.app
+    if known:
+        app.edit(world.rule("가_*.csv", name="봇", example=str(first)))
+        driver.settle()
+    else:
+        driver.example(first)
+    driver.fold(CONDITIONS)
+    app.vars["columns"].setChecked(True)
+    app.vars["check_nonempty"].setChecked(False)
+    app.vars["banned"].setChecked(True)
+    app.boxes["banned"].setPlainText("from A")
+    reading = Reading(driver, monkeypatch)
+    app.use_example(str(second))
+    assert reading.started.wait(5)
+    if "fold" in meanwhile or meanwhile == "all":
+        for _ in range(1 + ("twice" in meanwhile)):
+            click(driver, driver.part(CONDITIONS))
+            assert app.body.findChild(QAbstractButton, "fold-" + NAMES) and ("price" in app.draft.columns)
+    if "other" in meanwhile or meanwhile == "all":
+        for _ in range(1 + ("twice" in meanwhile)):
+            app.use_example(str(second))
+    if meanwhile in ("answer", "all"):
+        app.vars["push"].setChecked(True)
+        app.hour.setCurrentText("12")
+        app.boxes["banned"].setPlainText("from A, too")
+    assert app.draft.example == str(first) and "가_1.csv" in driver.texts(), "still the form of the first"
+    reading.finish()
+    assert app.draft.example == str(second) and "나_1.csv" in driver.texts() and "1행, 열: time, id" in driver.all_text()
+    driver.click(app.next_buttons[0])
+    driver.press("저장만 하기")
+    [saved] = world.store.rules()
+    assert (saved.name, saved.pattern, saved.example) == ("봇" if known else "나_1", "나_1.csv", str(second))
+    if known:  # its conditions stay, whatever file shows them
+        assert saved.columns == ["price", "item"] and not saved.check_nonempty and any("from A" in word for word in saved.banned)
+    else:
+        assert saved.columns == [] and saved.check_nonempty and not any("from A" in word for word in saved.banned)
+    if meanwhile in ("answer", "all"):
+        assert saved.push and saved.time == "12:00"
+
+
 @pytest.mark.parametrize("which", ["the same file again", "a rule that is there already"])
 def test_the_conditions_stay_where_the_rule_stays(driver, world, which):
     first = world.write("가_1.csv", "price,item\n1,2\n", at("08:42", 13))

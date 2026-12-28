@@ -164,6 +164,8 @@ class App(QWidget):
         self.checking = self.saving = False
         self.auto = flow.AutoCheck(self.store, task_name, task_args, clock, shortcut)
         self.draft = self.example = None
+        # What the form shows belongs to self.draft and self.example, and its answers go only there. Another file that is
+        # being read gets a draft of its own, which takes their place together with the form.
         self.reading = None  # stands for the reading of the example until the form shows what was read
         self.new_file = False  # whether that is another file than the one of the form
         self.unread = False  # whether the example could not be read the last time
@@ -534,7 +536,7 @@ class App(QWidget):
     # --- a rule: pick a file ----------------------------------------------------------
 
     def add_rule(self):
-        self.draft = None
+        self.draft = self.reading = None
         self.pick_example()
 
     def pick_example(self):
@@ -547,21 +549,15 @@ class App(QWidget):
             self.keep_what_is_valid()
         if self.draft is None:
             self.unfolded = set()
-        # The conditions of a new rule are about its file. An older rule keeps them, whatever file shows them.
-        conditions = self.draft is not None and (
-            self.draft.id is not None or os.path.normcase(path) == os.path.normcase(self.draft.example))
-        self.draft = flow.new_draft(path, self.draft)
-        self.doubt = flow.name_doubt(self.draft)
-        if self.doubt:
-            self.unfolded.add("names")
-        self.load_example(conditions=conditions)
+        same = self.draft is not None and os.path.normcase(path) == os.path.normcase(self.draft.example)
+        self.load_example(flow.new_draft(path, self.draft), conditions=same)
 
-    def load_example(self, same_file=False, go_on=False, conditions=True):
-        """Read the example file, then show the form. If it is the file of the form that is shown, all answers given
-        meanwhile stay. go_on: leave the form at once, unless there were any. conditions: whether those of the form that
-        is shown are for another file, too."""
-        rule, page = self.draft, self.page
-        self.reading, self.new_file = reading, _ = object(), not same_file
+    def load_example(self, new=None, go_on=False, conditions=False):
+        """Read the example file, then show the form. All answers given meanwhile stay, unless another file was picked:
+        new is the draft for it. go_on: leave the form at once, unless there were any. conditions: whether those of the
+        form that is shown are for the new file, too."""
+        rule, page = new or self.draft, self.page
+        self.reading, self.new_file = reading, _ = object(), new is not None
         self.setCursor(Qt.WaitCursor)
 
         def work():
@@ -583,16 +579,21 @@ class App(QWidget):
 
         def then(info):
             self.unsetCursor()
-            if self.reading is not reading or self.draft is None or page == "setup" != self.page:  # left while reading
+            if self.reading is not reading or page == "setup" != self.page:  # left while reading
                 return
-            if same_file:
+            if new:
+                if page == "setup":
+                    self.keep_what_is_valid()
+                self.draft = flow.take_along(new, self.draft, conditions) if self.draft else new
+                self.doubt = flow.name_doubt(self.draft)
+                if self.doubt:
+                    self.unfolded.add("names")
+            elif page == "setup":
                 try:
                     self.keep_all()
                 except Mistake as e:  # half typed; "next" reads again
                     self.show_mistake(e)
                     return
-            elif page == "setup":
-                self.keep_what_is_valid(conditions)
             changed = self.draft != rule
             self.reading, self.new_file, self.example, self.unread = None, False, info, bool(info["error"])
             if not info["error"]:
@@ -604,7 +605,7 @@ class App(QWidget):
                 self.show_confirm()
 
         def failed():
-            if page == "setup" and not same_file:  # what is shown belongs to the file before
+            if page == "setup" and new:
                 then({**NOTHING_READ, "error": W.NOT_READ})
             elif self.reading is reading:
                 self.reading, self.unread = None, True  # "next" goes on without it, unless flow.needs_example
@@ -626,7 +627,7 @@ class App(QWidget):
     def cancel(self):
         if self.draft and self.draft.id:
             self._choose_by_user(self.draft.id)
-        self.draft = None
+        self.draft = self.reading = None
         self.show_list()
 
     # --- a rule: the form ---------------------------------------------------------------
@@ -838,7 +839,7 @@ class App(QWidget):
             self.sheet.choose(self.draft.sheet)
             self.show_mistake(e)
             return
-        self.load_example(same_file=True)
+        self.load_example()
 
     def list_matches(self):
         now = self.clock.now()
@@ -939,11 +940,9 @@ class App(QWidget):
             self.source_label.setText(
                 f"{self.source} ({W.MISSING_SHEET.format(name=self.lost_sheet)})" if lost else self.source)
 
-    # Each keep_... stores the answers of one part in the draft, or raises Mistake.
+    # Each keep_... stores the answers of one part in the draft of the form, or raises Mistake.
 
     def keep_names(self):
-        if self.new_file:  # these are still the names of the file before
-            return
         self.draft = flow.with_names(self.draft, self.name.text(), self.pattern.text(), self.kind.value(),
                                      self.sheet.value())
 
@@ -967,8 +966,8 @@ class App(QWidget):
         self.keep_when()
         self.keep_conditions()
 
-    def keep_what_is_valid(self, conditions=True):
-        for keep in (self.keep_when, self.keep_conditions if conditions else self.keep_push):
+    def keep_what_is_valid(self):
+        for keep in (self.keep_when, self.keep_push, self.keep_conditions):
             try:
                 keep()
             except Mistake:
@@ -1015,7 +1014,7 @@ class App(QWidget):
             self.show_mistake(e)
             return
         if self.reading or flow.needs_example(self.store, self.draft, self.unread):
-            self.load_example(same_file=True, go_on=True)  # not read yet, or perhaps readable by now
+            self.load_example(go_on=True)  # not read yet, or perhaps readable by now
         else:
             self.show_confirm()
 
