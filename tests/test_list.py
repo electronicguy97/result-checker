@@ -669,6 +669,35 @@ def test_the_keyboard_never_moves_a_row_that_cannot_be_seen(driver, world):
         assert driver.under()[0] == name and driver.app.focusWidget() is listing.pane.next and seen(driver, listing.pane.name)
 
 
+@pytest.mark.parametrize("how", ["larger window", "smaller letters", "rules that went"])
+def test_the_keyboard_leaves_the_name_when_it_is_no_stop_any_more(driver, world, how):
+    """The name has it only where everything scrolls together."""
+    rules = [judged(world, name, NORMAL) for name in ("가", "나", "다")]
+    driver.show_list()
+    driver.click_row("다")
+    small(driver)
+    app, listing = driver.app, driver.app.listing
+    becomes(world, rules[0], PROBLEM)
+    refresh(driver)
+    listing.title.show_new.setFocus(Qt.TabFocusReason)
+    driver.key(Qt.Key_Return)
+    assert app.focusWidget() is listing.pane.name and app.ring.isVisible()
+    if how == "larger window":
+        app.resize(1200, 1000)
+    elif how == "smaller letters":
+        driver.text_size = 100
+        theme.follow_windows(), app.restyle()
+    else:
+        for rule in rules:
+            world.store.delete_rule(rule.id, world.time)
+        refresh(driver)
+    driver.settle()
+    assert not listing.one and app.focusWidget() is (listing.pick if how == "rules that went" else listing.table)
+    assert app.ring.isVisible() == (how == "rules that went")
+    if how != "rules that went":
+        assert driver.under()[0] == "가" and driver.key(Qt.Key_Tab) is listing.pane.folder
+
+
 def test_the_name_is_no_stop_of_the_tab_key(driver, world):
     for name in ("가", "나"):
         judged(world, name, PROBLEM)

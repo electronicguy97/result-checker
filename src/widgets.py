@@ -977,6 +977,8 @@ class ListPage(QWidget):
         pane.name.setFocusPolicy(Qt.ClickFocus if self.one else Qt.NoFocus)
         table.arrange(pane.narrow)
         self.title.raise_()
+        if not self.one and self.window().focusWidget() is pane.name:  # no place for the keyboard any more
+            table.setFocus(Qt.OtherFocusReason)
 
     def show_pane(self):
         """Where everything scrolls together: the name of the chosen rule goes to the top."""
