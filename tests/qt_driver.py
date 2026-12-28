@@ -7,7 +7,8 @@ import time
 
 # A large screen, given by a relative path: Qt would take the colon of a drive for the end of the file name.
 _SCREEN = os.path.relpath(os.path.join(os.path.dirname(__file__), "screen.json")).replace(os.sep, "/")
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen:configfile=" + _SCREEN)
+if not os.environ.get("QT_QPA_PLATFORM", "").startswith("offscreen"):  # never on the user's screen
+    os.environ["QT_QPA_PLATFORM"] = "offscreen:configfile=" + _SCREEN
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QAbstractButton, QApplication, QComboBox, QWidget  # noqa: E402
@@ -19,8 +20,10 @@ FORBIDDEN_WORDS = re.compile(r"cron|정규식|해시|JSON|SHA|regex|SQL|스케�
 
 class Driver:
     def __init__(self, world, patch):
+        import theme
         import ui
         from widgets import Text
+        self.text_size, self.contrast = 100, None
         self.qt = QApplication.instance() or QApplication(sys.argv[:1])
         self.qt.setStyle("Fusion")
         self.Text, self.world, self.tasks, self.errors, self.pending = Text, world, {}, [], 0
@@ -44,6 +47,12 @@ class Driver:
         patch(windows, "task_enabled", lambda name: name in self.tasks)
         patch(ui.App, "report", lambda app, *error: self.errors.append(error))
         patch(ui, "WATCH_MS", 100)
+        # A dialog would wait for a user who is not there: a test says what is picked.
+        self.pick = []
+        patch(ui.QFileDialog, "getOpenFileName", lambda *_: (str(self.pick.pop(0)) if self.pick else "", ""))
+        # not what the user of this PC has set
+        patch(theme, "windows_text_size", lambda: self.text_size)
+        patch(theme, "windows_contrast", lambda: self.contrast)
         patch(sys, "excepthook", lambda *error: self.errors.append(error))
         self.open()
 
@@ -80,12 +89,48 @@ class Driver:
         found = []
         for w in self.visible():
             if isinstance(w, self.Text):
-                found += [w.text(), w.bold]
+                found += [w.text(), w.bold, w.word]
             elif isinstance(w, QComboBox):
                 found.append(w.currentText())
             elif isinstance(w, QAbstractButton):
-                found += [w.text(), *(getattr(w, name, "") for name in ("note", "summary", "word", "next_check"))]
+                found.append(w.text())
+        for row in self.rows():
+            found += [row.name, row.result, row.due]
         return [t for t in found if t]
+
+    def rows(self):
+        """The lines of the table."""
+        return self.app.listing.table.model().rows if self.app.listing.table.isVisible() else []
+
+    def facts(self):
+        """{name: text} of the part under the table."""
+        pane = self.app.listing.pane
+        return {name.text(): text.text() for name, text in pane.facts.pairs if name.text()} if pane.isVisible() else {}
+
+    def under(self):
+        """(name, state) of the rule under the table, or None."""
+        pane = self.app.listing.pane
+        return (pane.name.text(), pane.name.word) if pane.isVisible() else None
+
+    def click_row(self, name):
+        table = self.app.listing.table
+        [i] = [i for i, row in enumerate(self.rows()) if row.name == name]
+        table.scrollTo(table.model().index(i, 1))
+        self.app.listing.outer.ensureWidgetVisible(table, 0, 0)
+        QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, QPoint(80, table.visualRect(table.model().index(i, 1)).center().y()))
+        self.settle()
+
+    def fold(self, key):
+        """Open or close a part of the form: names, conditions or since."""
+        self.click(self.part(key))
+
+    def part(self, key):
+        return self.app.body.findChild(QAbstractButton, "fold-" + key)
+
+    def key(self, key, modifier=Qt.NoModifier):
+        QTest.keyClick(self.app.focusWidget() or self.app, key, modifier)
+        self.settle(0.02)
+        return self.app.focusWidget()
 
     def all_text(self):
         return "\n".join(self.texts())
@@ -98,9 +143,10 @@ class Driver:
     def click(self, widget):
         """A real click in the middle of what can be seen of it."""
         assert widget.isEnabled(), widget
-        if self.app.body.isAncestorOf(widget):
-            self.app.scroll.ensureWidgetVisible(widget, 0, 40)
-            self.settle(0.02)
+        for scroll, inside in ((self.app.scroll, self.app.body), (self.app.listing.outer, self.app.listing.content)):
+            if inside and scroll.isVisible() and inside.isAncestorOf(widget):
+                scroll.ensureWidgetVisible(widget, 0, 40)
+                self.settle(0.02)
         at = widget.mapTo(self.app, widget.rect().center())
         assert self.app.childAt(at) is widget, f"{widget} is covered by {self.app.childAt(at)}"
         QTest.mouseClick(widget, Qt.LeftButton, Qt.NoModifier, QPoint(widget.rect().center()))
@@ -122,12 +168,12 @@ class Driver:
         wrong = []
         for w in self.visible():
             if isinstance(w, self.Text):
-                room = w.width() - w._indent() + 1
                 bad = w.height() < w.heightForWidth(w.width()) or any(
-                    width_of(line, w.style_name) > room for line in w.lines(w.width()))
+                    x + width_of(text, w.runs()[n][1]) > w.width() + 1 for line in w.lines(w.width()) for x, n, text in line)
             elif isinstance(w, QAbstractButton):
                 least = w.minimumSizeHint()
                 bad = w.width() < least.width() or w.height() < max(least.height(), w.heightForWidth(w.width()))
+                bad = bad or w.parentWidget().rect().intersected(w.geometry()) != w.geometry()
             else:
                 continue
             right = w.mapTo(self.app, QPoint(w.width(), 0)).x()
@@ -145,7 +191,7 @@ class Driver:
             assert self.app.width() == width
             assert not (cut := self.cut_off()), f"{name} cut off at {width}x{height}: {cut}"
             if shots and width in (720, size.width()):
-                bar = self.app.scroll.verticalScrollBar()
+                bar = (self.app.listing.outer if self.app.listing.isVisible() else self.app.scroll).verticalScrollBar()
                 self.app.grab().save(os.path.join(shots, f"{name}-{width}.png"))
                 if bar.maximum():
                     bar.setValue(bar.maximum())
