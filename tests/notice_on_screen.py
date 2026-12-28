@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "src"))
 import engine  # noqa: E402
 import toast  # noqa: E402
 from store import Rule, Store  # noqa: E402
+from windows import system_program  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
 if sys.argv[1:2] not in (["--ready"], ["--show"], ["--rehearse"]):
@@ -53,8 +54,8 @@ def history(app_id, clear=False):
 
 
 def winver():
-    listed = subprocess.run(["tasklist", "/fi", "imagename eq winver.exe", "/fo", "csv", "/nh"], capture_output=True, text=True,
-                            encoding="oem", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW).stdout
+    listed = subprocess.run([system_program("tasklist.exe"), "/fi", "imagename eq winver.exe", "/fo", "csv", "/nh"], capture_output=True,
+                            text=True, encoding="oem", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW).stdout
     return {line.split('","')[1] for line in listed.splitlines() if line.lower().startswith('"winver.exe"')}
 
 
@@ -128,7 +129,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         if opened:
             time.sleep(3)
             for pid in opened:
-                subprocess.run(["taskkill", "/pid", pid], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+                subprocess.run([system_program("taskkill.exe"), "/pid", pid], capture_output=True,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
     finally:
         if store:
             store.close()

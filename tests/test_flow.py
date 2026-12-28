@@ -2,6 +2,8 @@
 
 import ast
 import os
+import shutil
+import subprocess
 from dataclasses import fields, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -199,6 +201,19 @@ def test_an_old_look_does_not_undo_our_own_switch(world, tasks):
 def test_a_task_switched_off_in_windows_counts_as_off(monkeypatch, code, xml, on):
     monkeypatch.setattr(windows, "_schtasks", lambda *a: type("Done", (), {"returncode": code, "stdout": xml}))
     assert windows.task_enabled("시험용") is on
+
+
+def test_task_scheduler_is_called_by_its_full_path(tmp_path, monkeypatch):
+    query = ["/query", "/tn", "결과 확인 도구 시험, 없는 작업"]  # only asks, for a task that does not exist
+    program = windows.system_program("schtasks.exe")
+    real = subprocess.run([program, *query], capture_output=True, text=True, encoding="oem", errors="replace")
+    shutil.copy(windows.system_program("hostname.exe"), tmp_path / "schtasks.exe")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)  # some shells set it
+    done = windows._schtasks(*query)
+    assert (done.returncode, done.stdout, done.stderr) == (real.returncode, real.stdout, real.stderr) and real.stderr
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    assert windows.system_program("schtasks.exe") == program and os.path.isabs(program)
 
 
 # --- the list ----------------------------------------------------------------------

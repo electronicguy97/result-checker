@@ -14,6 +14,7 @@ import hidden  # noqa: E402
 import toast  # noqa: E402
 from conftest import exclusive_handle, state_of  # noqa: E402
 from store import Rule, Store  # noqa: E402
+from windows import system_program  # noqa: E402
 from test_engine import HEAD, excel, rows  # noqa: E402
 
 hidden.require()
@@ -103,7 +104,7 @@ started = time.time()
 process = subprocess.Popen([str(EXE), "--check", "--data-dir", str(work / "data"), "--shortcut-dir", str(menu)])
 sockets = 0
 while process.poll() is None and time.time() - started < 90:
-    netstat = subprocess.run(["netstat", "-ano"], capture_output=True, text=True, errors="replace").stdout
+    netstat = subprocess.run([system_program("netstat.exe"), "-ano"], capture_output=True, text=True, errors="replace").stdout
     sockets += sum(line.split()[-1:] == [str(process.pid)] for line in netstat.splitlines())
     time.sleep(1)
 print("exit", process.returncode, f"{time.time() - started:.0f}s", "| sockets:", sockets)

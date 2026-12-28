@@ -7,6 +7,8 @@ import subprocess
 import time
 from ctypes import wintypes
 
+from windows import system_program
+
 u = ctypes.WinDLL("user32")
 ctypes.WinDLL("shcore").SetProcessDpiAwareness(2)
 u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
@@ -39,8 +41,8 @@ while ($line = [Console]::In.ReadLine()) {
 
 class Program:
     def __init__(self, command, **options):
-        self.reader = subprocess.Popen(["powershell", "-NoProfile", "-Command", _READER], stdin=subprocess.PIPE,
-                                       stdout=subprocess.PIPE, encoding="utf-8")
+        self.reader = subprocess.Popen([system_program(r"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile", "-Command", _READER],
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
         self.process = subprocess.Popen(command, **options)
 
     def close(self):

@@ -22,6 +22,7 @@ import words  # noqa: E402
 from shot import capture  # noqa: E402
 from store import Rule, Store  # noqa: E402
 from window import Program, u  # noqa: E402
+from windows import system_program  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8")
 hidden.require()
@@ -30,6 +31,7 @@ display = ctypes.windll.user32.GetDpiForSystem() / 96
 scale = int(sys.argv[3]) / 100 if len(sys.argv) > 3 else display
 EXE = Path(sys.argv[4]).resolve() if len(sys.argv) > 4 else ROOT / "dist-next" / "결과확인도구" / "결과확인도구.exe"
 TASK = "결과확인도구-시험-" + work.name
+SCHTASKS = system_program("schtasks.exe")
 DATA = str(work / "data")
 bot, late = work / "봇 결과", work / "멈춘 봇"
 bot.mkdir(parents=True)
@@ -52,7 +54,7 @@ def until(condition, what, seconds=20):
 
 
 def task_exists():
-    return subprocess.run(["schtasks", "/query", "/tn", TASK], capture_output=True).returncode == 0
+    return subprocess.run([SCHTASKS, "/query", "/tn", TASK], capture_output=True).returncode == 0
 
 
 def rows(sql):
@@ -146,9 +148,9 @@ try:
     says("마감은 판정하지 않습니다", 40)
     print("ok   Task Scheduler ran the exe")
     shot("4 목록 켜짐")
-    subprocess.run(["schtasks", "/change", "/tn", TASK, "/disable"], capture_output=True, check=True)
+    subprocess.run([SCHTASKS, "/change", "/tn", TASK, "/disable"], capture_output=True, check=True)
     says("자동 점검을 켜야 점검이 시작됩니다.")
-    subprocess.run(["schtasks", "/change", "/tn", TASK, "/enable"], capture_output=True, check=True)
+    subprocess.run([SCHTASKS, "/change", "/tn", TASK, "/enable"], capture_output=True, check=True)
     until(lambda: "자동 점검을 켜야" not in app.text(main), "switched on in Windows, and the open window says so")
     print("ok   the open window follows a switch made outside it")
     app.press(main, "자동 점검 켜짐")
@@ -213,5 +215,5 @@ try:
 finally:
     app.close()
     if task_exists():
-        subprocess.run(["schtasks", "/delete", "/tn", TASK, "/f"], capture_output=True)
+        subprocess.run([SCHTASKS, "/delete", "/tn", TASK, "/f"], capture_output=True)
         print("removed a leftover test task")

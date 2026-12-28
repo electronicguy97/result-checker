@@ -101,9 +101,16 @@ _TASK_XML = """<?xml version="1.0" encoding="UTF-16"?>
 </Task>"""
 
 
+def system_program(name):
+    """The full path of a program that is part of Windows."""
+    folder = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
+    ctypes.WinDLL("kernel32").GetSystemDirectoryW(folder, wintypes.MAX_PATH)
+    return os.path.join(folder.value, name)
+
+
 def _schtasks(*args):
     return subprocess.run(
-        ["schtasks", *args], capture_output=True, text=True, encoding="oem", errors="replace",
+        [system_program("schtasks.exe"), *args], capture_output=True, text=True, encoding="oem", errors="replace",
         creationflags=subprocess.CREATE_NO_WINDOW)
 
 
