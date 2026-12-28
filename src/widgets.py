@@ -692,30 +692,41 @@ class TitleRow(Fill):
             part.setParent(self)
         self.show_new.hide()
 
+    def high_for(self, width, new):
+        return self._places(width, new)[0]
+
     def arrange(self, width, new):
         """Put everything in its place and return the height. new: with the button for new problems."""
+        height, *places = self._places(width, new)
+        for part, place in zip((self.title, self.detail, self.show_new), places):
+            part.setVisible(place is not None)
+            if place:
+                part.setGeometry(*place)
+        return height
+
+    def _places(self, width, new):
+        """(height, place of the title, of the detail, of the button), the last two None where they are not shown."""
         room, button = width - 2 * SIDE, self.show_new.sizeHint()
         title, detail = self.title.sizeHint(), self.detail.sizeHint()
         first = max(button.height(), title.height()) if new else title.height()
         left = room - button.width() - 12 if new else room
         beside = title.width() + px(12) + detail.width() <= left
-        self.show_new.setVisible(new)
-        self.detail.setVisible(bool(self.detail.text()) and (beside or not new))
-        self.title.setGeometry(SIDE, 12 + (first - title.height()) // 2, title.width(), title.height())
-        bottom = 12 + first
-        if beside:
+        top, bottom = 12 + (first - title.height()) // 2, 12 + first
+        detailed = pressed = None
+        if not self.detail.text():
+            pass
+        elif beside:
             low = [(high(s) - metrics(s).height()) / 2 + metrics(s).ascent() for s in ("title", "body")]
-            self.detail.setGeometry(self.title.x() + title.width() + px(12), round(self.title.y() + low[0] - low[1]),
-                                    detail.width(), detail.height())
-        elif not self.detail.isHidden():
-            self.detail.setGeometry(SIDE, bottom + 2, room, self.detail.heightForWidth(room))
-            bottom = self.detail.geometry().bottom() + 1
+            detailed = SIDE + title.width() + px(12), round(top + low[0] - low[1]), detail.width(), detail.height()
+        elif not new:
+            detailed = SIDE, bottom + 2, room, self.detail.heightForWidth(room)
+            bottom += 2 + detailed[3]
         if new and title.width() <= left:
-            self.show_new.setGeometry(width - SIDE - button.width(), 12 + (first - button.height()) // 2, button.width(), button.height())
+            pressed = width - SIDE - button.width(), 12 + (first - button.height()) // 2, button.width(), button.height()
         elif new:
-            self.show_new.setGeometry(SIDE, bottom + 4, button.width(), button.height())
+            pressed = SIDE, bottom + 4, button.width(), button.height()
             bottom += 4 + button.height()
-        return bottom + 8
+        return bottom + 8, (SIDE, top, title.width(), title.height()), detailed, pressed
 
 
 class Facts(QWidget):
@@ -909,7 +920,7 @@ class ListPage(QWidget):
             self.empty.setGeometry(self.content.rect())
             return
         least = table.high_for(min(rows, self.ROWS))
-        bands, title = self._bands(width, self.has_new), self.title.arrange(width, False)
+        bands, title = self._bands(width, self.has_new), self.title.high_for(width, False)
         # Without the next deadline in the table the part under it says when that is.
         pane.narrow = theme.scale() >= 1.5 and is_narrow(width, 640)
         whole, short = (0, 0) if pane.isHidden() else pane.high_for(width)
@@ -923,6 +934,7 @@ class ListPage(QWidget):
                 high_now = max(table.high_for(seen + (0.5 if cut / table.row_high() >= 0.8 else -0.5)), least)
             self.outer.setGeometry(0, 0, width, height)
             self.content.resize(width, height)
+            self.title.arrange(width, False)
             self.title.setGeometry(0, bands, width, title)
             table.setGeometry(0, bands + title, width, high_now)
             pane.move(0, bands + title + high_now)
