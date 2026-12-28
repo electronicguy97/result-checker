@@ -104,7 +104,8 @@ _TASK_XML = """<?xml version="1.0" encoding="UTF-16"?>
 def system_program(name):
     """The full path of a program that is part of Windows."""
     folder = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
-    ctypes.WinDLL("kernel32").GetSystemDirectoryW(folder, wintypes.MAX_PATH)
+    if not 0 < ctypes.WinDLL("kernel32").GetSystemDirectoryW(folder, wintypes.MAX_PATH) < wintypes.MAX_PATH:
+        raise OSError("Windows의 시스템 폴더를 찾지 못했습니다.")
     return os.path.join(folder.value, name)
 
 
@@ -147,5 +148,8 @@ def disable_task(task_name):
 
 def task_enabled(task_name):
     """True if the task exists and nobody switched it off in Windows."""
-    done = _schtasks("/query", "/tn", task_name, "/xml")
+    try:
+        done = _schtasks("/query", "/tn", task_name, "/xml")
+    except OSError:  # it cannot be asked
+        return False
     return done.returncode == 0 and "<Enabled>false</Enabled>" not in done.stdout

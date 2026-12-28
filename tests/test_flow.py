@@ -217,6 +217,19 @@ def test_task_scheduler_is_called_by_its_full_path(tmp_path, monkeypatch):
     assert windows.system_program("schtasks.exe") == program and os.path.isabs(program)
 
 
+@pytest.mark.parametrize("length", [0, 5000])
+def test_no_program_is_called_when_the_system_folder_is_not_known(monkeypatch, length):
+    kernel = type("Kernel", (), {"GetSystemDirectoryW": staticmethod(lambda buffer, size: length)})
+    monkeypatch.setattr(windows.ctypes, "WinDLL", lambda *a, **kw: kernel)
+    monkeypatch.setattr(windows.subprocess, "run", lambda *a, **kw: pytest.fail("called"))
+    with pytest.raises(OSError, match="Windows의 시스템 폴더를 찾지 못했습니다."):
+        windows.system_program("schtasks.exe")
+    for switch in windows.enable_task, windows.disable_task:
+        with pytest.raises(OSError, match="시스템 폴더"):
+            switch("시험용")
+    assert windows.task_enabled("시험용") is False, "as when the task scheduler does not answer"
+
+
 # --- the list ----------------------------------------------------------------------
 
 def test_status_of_each_state(world):

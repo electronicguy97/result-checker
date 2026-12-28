@@ -140,6 +140,36 @@ def test_a_failure_to_turn_on_keeps_the_rule_and_shows_off(driver, world, monkey
     assert len(world.store.rules()) == 1 and "자동 점검 꺼짐" in driver.texts() and not driver.app.switch.isChecked()
 
 
+def test_the_window_works_without_the_system_folder(world, monkeypatch):
+    """Switching fails as it does when Windows refuses; the window opens, and checks and records go on."""
+    def unknown(name):
+        raise OSError("시스템 폴더 없음")
+    real = {name: getattr(windows, name) for name in ("enable_task", "disable_task", "task_enabled")}
+    monkeypatch.setattr(windows, "system_program", unknown)
+    driver = Driver(world, monkeypatch.setattr)
+    for name, function in real.items():
+        monkeypatch.setattr(windows, name, function)
+    world.rule("매출_*.csv", name="매출 봇")
+    driver.close()
+    driver.open()
+    try:
+        for switch, shown in ((driver.app.turn_on, "자동 점검 꺼짐"), (driver.app.turn_off, "자동 점검")):
+            switch()
+            until = time.monotonic() + 10
+            while not driver.errors and time.monotonic() < until:
+                driver.qt.processEvents()
+                time.sleep(0.01)
+            assert "시스템 폴더 없음" in str(driver.errors.pop()[1])
+            driver.settle(0.3)
+            assert shown in driver.all_text() and not driver.app.auto.switching
+        world.write("매출_1.csv", b"", at("08:50"))
+        assert [state for state, _ in world.check(at("09:01"))] == ["문제 있음"]
+        driver.show_list()
+        assert "빈 파일입니다(0바이트)." in driver.all_text()
+    finally:
+        driver.close()
+
+
 def test_the_start_menu_shortcut_comes_and_goes_with_checking(driver, world, tmp_path, monkeypatch):
     menu = tmp_path / "시작 메뉴"
     menu.mkdir()
