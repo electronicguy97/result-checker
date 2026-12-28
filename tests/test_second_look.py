@@ -362,6 +362,46 @@ def test_only_once_for_each_deadline(world):
     assert [s for s, _ in world.check(at("09:01", 15))] == [PROBLEM], "the next deadline has its own look"
 
 
+def test_a_clock_that_goes_back_does_not_open_an_old_deadline(world):
+    passed(world, "결과_14.csv", pattern="결과_*.csv")
+    stays(world, "09:01")
+    world.write("결과_15.csv", rows(6), at("08:40", 15))
+    assert [s for s, _ in world.check(at("08:45", 15))] == [NORMAL]
+    assert world.check(at("09:01", 15)) == []
+    results = [tuple(r) for r in world.store.db.execute("SELECT * FROM results")]
+    for name in ("결과_14.csv", "결과_15.csv"):
+        world.write(name, b"", at("08:50"))
+    for day in (14, 15):  # back to the day before, and right again
+        assert world.check(at("09:02", day)) == [] and world.notices == []
+        assert world.store.second_look_at(1) == at("09:00", 15)
+    assert [tuple(r) for r in world.store.db.execute("SELECT * FROM results")] == results
+
+
+def test_the_mark_never_goes_back(world):
+    passed(world)
+    last = world.last()
+    assert world.store.second_look({**last, "deadline": at("09:00", 15)}, at("09:01", 15), NORMAL, last["reason"])
+    assert not world.store.second_look(last, at("09:01"), PROBLEM, "x")
+    assert world.store.second_look_at(1) == at("09:00", 15) and row(world)["reason"] == last["reason"]
+
+
+@pytest.mark.parametrize("edit_at", ["08:50", "09:30"])
+@pytest.mark.parametrize("time", ["08:00", "00:10"])
+def test_an_earlier_deadline_still_gets_its_look(world, edit_at, time):
+    """The mark of the old deadline is later in the day than every new one."""
+    rule = passed(world)
+    if edit_at > "09:00":
+        stays(world, "09:01")
+        assert world.store.second_look_at(1) == DEADLINE
+    edited(world, rule, edit_at, time=time)
+    deadline = at(time, 15)
+    world.write("결과.csv", rows(8), deadline - timedelta(minutes=20))
+    assert [s for s, _ in world.check(deadline - timedelta(minutes=15))] == [NORMAL]
+    world.write("결과.csv", b"", deadline - timedelta(minutes=5))
+    assert [s for s, _ in world.check(deadline + timedelta(minutes=1))] == [PROBLEM]
+    assert world.last()["deadline"] == deadline == world.store.second_look_at(1)
+
+
 def test_two_checks_at_the_same_time_notify_once(world, tmp_path):
     passed(world)
     world.write("결과.csv", b"", at("08:55"))

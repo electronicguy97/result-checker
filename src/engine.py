@@ -412,8 +412,8 @@ def _passed_early(store, rule, now):
     last = store.last_result(rule.id, now)
     if last is None or last["state"] != NORMAL or last["checked_at"] >= last["deadline"]:
         return None
-    deadline = last["deadline"]
-    if now - deadline > STALL_AFTER or store.second_look_at(rule.id) == deadline:
+    deadline, looked_at = last["deadline"], store.second_look_at(rule.id)
+    if now - deadline > STALL_AFTER or looked_at and looked_at >= deadline:  # later: the clock went back
         return None
     if f"{deadline:%H:%M}" != rule.time or deadline.weekday() not in rule.days:
         return None  # an edit moved this deadline
