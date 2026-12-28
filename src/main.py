@@ -18,6 +18,7 @@ def main():
     parser.add_argument("--data-dir")
     parser.add_argument("--task-name", default=windows.TASK_NAME)
     parser.add_argument("--shortcut-dir")  # for tests, instead of the Start menu
+    parser.add_argument("--text-size", type=int)  # for tests, instead of the one of Windows
     args = parser.parse_args()
     data_dir = args.data_dir or os.path.join(os.environ["LOCALAPPDATA"], "ResultChecker")
     usual = not args.data_dir and args.task_name == windows.TASK_NAME
@@ -37,7 +38,10 @@ def main():
 
     # The first window needs this from Windows, and it can take half a second. Meanwhile the window's code loads.
     threading.Thread(target=windows.wake_graphics, daemon=True).start()
+    import theme
     import ui
+    if args.text_size:
+        theme.windows_text_size = lambda: args.text_size
     task_args = [part for name, value in (("--data-dir", args.data_dir), ("--shortcut-dir", args.shortcut_dir)) if value
                  for part in (name, value)]
     ui.run(data_dir, args.task_name, task_args, toast.shortcut_for(args.shortcut_dir, usual))
