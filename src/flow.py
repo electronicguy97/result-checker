@@ -140,10 +140,10 @@ def new_draft(path, old=None):
     return take_along(draft, old) if old else draft
 
 
-def take_along(draft, old, conditions=False):
+def take_along(draft, old):
     """The draft for another example file with the answers of old that do not depend on the file. The conditions of a new
-    rule are about its file, too. An older rule keeps them, whatever file shows them. conditions: here they stay."""
-    parts = ("days", "time", "hours", *(FOLDED["conditions"][1] if conditions or draft.id is not None else ("push",)))
+    rule are about its file, too. An older rule keeps them, whatever file shows them."""
+    parts = ("days", "time", "hours", *(FOLDED["conditions"][1] if draft.id is not None else ("push",)))
     return replace(draft, **{part: getattr(old, part) for part in parts})
 
 

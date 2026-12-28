@@ -425,6 +425,66 @@ def test_the_conditions_stay_where_the_rule_stays(driver, world, which):
         ["price", "item"], False, True, ["합계"], 1, True) and "실패" in draft.banned
 
 
+@pytest.mark.parametrize("way", ["at once", "another one meanwhile", "after a reading that failed", "while it is read"])
+@pytest.mark.parametrize("sheet", ["실적", "(첫 번째 시트)", None])
+def test_the_same_file_again_keeps_every_answer(driver, world, monkeypatch, sheet, way):
+    """Nothing begins anew: not its name, the names it looks for, its kind or the sheet, which may be the second one."""
+    import openpyxl
+    app = driver.app
+    if sheet:
+        path = world.folder / "기록_20260113.xlsx"
+        book = openpyxl.Workbook()
+        book.active.title = "기준"
+        for row in excel(1):
+            book.active.append(row)
+        book.create_sheet(sheet)
+        book.save(path)
+    else:
+        path = world.write("기록_20260113.csv", rows(5), at("08:42", 13))
+    other = world.write("나_1.csv", rows(5), at("08:42", 13))
+    driver.example(path)
+    driver.fold(NAMES)
+    if sheet:
+        app.sheet.choose(sheet)
+        app.sheet.activated.emit(app.sheet.currentIndex())
+        driver.settle()
+    else:
+        choose_kind(driver, "일반 파일")
+    app.name.setText("내 규칙")
+    app.pattern.setText("기록_2026*")
+    app.hour.setCurrentText("12")
+    if way == "at once":
+        driver.pick = [path]
+        driver.press("이전")
+    elif way == "another one meanwhile":
+        reading = Reading(driver, monkeypatch)
+        app.use_example(str(other))
+        assert reading.started.wait(5)
+        app.minute.setCurrentText("35")
+        app.use_example(str(path).upper())
+        reading.finish()
+    elif way == "after a reading that failed":
+        release = exclusive_handle(path)
+        driver.example(path)
+        assert "다른 프로그램에서 사용 중인 파일입니다." in driver.all_text()
+        release()
+        driver.example(path)
+    else:
+        app.use_example(str(path))
+        app.name.setText("이름")
+        app.name.setText("내 규칙")
+        driver.settle()
+    draft = app.draft
+    assert (draft.example, app.name.text(), app.pattern.text(), app.kind.value(), app.sheet.value()) == (
+        str(path), "내 규칙", "기록_2026*", "excel" if sheet else "file", sheet or "")
+    driver.click(app.next_buttons[0])
+    assert ("실패" in driver.texts()) == bool(sheet), "the second sheet is empty"
+    driver.press("저장만 하기")
+    [saved] = world.store.rules()
+    assert (saved.name, saved.pattern, saved.kind, saved.sheet) == ("내 규칙", "기록_2026*", "excel" if sheet else "file", sheet or "")
+    assert saved.time == ("12:35" if way == "another one meanwhile" else "12:00")
+
+
 def test_a_rule_is_added_without_another_page(driver, world):
     path = world.write("매출_1.csv", rows(5), at("08:42", 13))
     world.rule("a_*.csv", name="가")

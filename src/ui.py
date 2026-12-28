@@ -550,12 +550,11 @@ class App(QWidget):
         if self.draft is None:
             self.unfolded = set()
         same = self.draft is not None and os.path.normcase(path) == os.path.normcase(self.draft.example)
-        self.load_example(flow.new_draft(path, self.draft), conditions=same)
+        self.load_example(None if same else flow.new_draft(path, self.draft))
 
-    def load_example(self, new=None, go_on=False, conditions=False):
+    def load_example(self, new=None, go_on=False):
         """Read the example file, then show the form. All answers given meanwhile stay, unless another file was picked:
-        new is the draft for it. go_on: leave the form at once, unless there were any. conditions: whether those of the
-        form that is shown are for the new file, too."""
+        new is the draft for it. go_on: leave the form at once, unless there were any."""
         rule, page = new or self.draft, self.page
         self.reading, self.new_file = reading, _ = object(), new is not None
         self.setCursor(Qt.WaitCursor)
@@ -584,7 +583,7 @@ class App(QWidget):
             if new:
                 if page == "setup":
                     self.keep_what_is_valid()
-                self.draft = flow.take_along(new, self.draft, conditions) if self.draft else new
+                self.draft = flow.take_along(new, self.draft) if self.draft else new
                 self.doubt = flow.name_doubt(self.draft)
                 if self.doubt:
                     self.unfolded.add("names")
@@ -967,7 +966,7 @@ class App(QWidget):
         self.keep_conditions()
 
     def keep_what_is_valid(self):
-        for keep in (self.keep_when, self.keep_push, self.keep_conditions):
+        for keep in (self.keep_when, self.keep_push, self.keep_conditions, self.keep_names):
             try:
                 keep()
             except Mistake:
