@@ -23,6 +23,7 @@ def walk(driver, world, look):
     from conftest import at
     from test_engine import excel, rows
     from test_ui import CONDITIONS, NAMES, SINCE, three_states
+    import toast
     path = world.write("매출 보고서_1.xlsx", excel(120), at("09:20", 13))
     world.time = at("12:00", 13)
     look("1 첫 화면")
@@ -55,6 +56,24 @@ def walk(driver, world, look):
     driver.settle(0.3)
     driver.show_list()
     look("9 마감 전 문제")
+    world.write("정상_2.csv", rows(9), at("08:45", 15))
+    world.check(at("08:50", 15))
+    (world.folder / "정상_2.csv").unlink()  # gone, and the other one is damaged after it had passed
+    world.write("문제_2.csv", rows(9, "PENDING_DELIVERY_NOTICE"), at("08:55", 15))
+    world.check(at("09:01", 15))
+    setattr(toast, "switched_off", lambda _: True)
+    driver.app.auto.shortcut = toast.Shortcut(str(world.other), "ResultChecker.Test")
+    driver.settle(0.4)
+    assert "알림이 꺼져 있습니다" in driver.all_text() and "파일이 없었습니다" in driver.all_text()
+    assert "찾은 글자: PENDING_DELIVERY_NOTICE" in driver.all_text()
+    look("10 마감 뒤 다시 본 결과와 꺼진 알림")
+    driver.app.edit(world.rule("매출 보고서_*.xlsx", name="시트 봇", example=str(path), sheet="아주 긴 이름의 시트 2026년 지점별 야간 실적표"))
+    driver.settle()
+    look("11 읽어 온 목록에 없는 시트")
+    driver.press(NAMES)
+    look("12 시트 고르기")
+    driver.click(driver.app.next_buttons[0])
+    look("13 저장 전 시트 확인")
 
 
 if __name__ == "__main__":

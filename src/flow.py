@@ -230,7 +230,7 @@ def save(data_dir, rule, now, skip_deadline=None):
 class AutoCheck:
     """Whether Windows really runs the checker, as last seen.
 
-    look, turn_on and turn_off wait for Windows, so run them outside the screen's thread. The rest is for the
+    look, notices_off, turn_on and turn_off wait for Windows, so run them outside the screen's thread. The rest is for the
     screen's thread: begin before a switch, finish after it, and seen with every look.
     """
 
@@ -244,6 +244,10 @@ class AutoCheck:
     def look(self):
         changes = self._changes
         return changes, windows.task_enabled(self.task_name)
+
+    def notices_off(self):
+        """True only if Windows says that it will not show the notifications of the checks."""
+        return bool(self.on and self.shortcut) and toast.switched_off(self.shortcut.app_id)
 
     def add_shortcut(self, take_over=False):
         """True if a Start menu shortcut was made. A failure is no reason to stop: the check tries again and logs it."""

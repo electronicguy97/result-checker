@@ -279,6 +279,18 @@ def _may_notify(notifier):
     return setting.value == 0
 
 
+def switched_off(app_id):
+    """True only if Windows says that it shows no notifications from this sender. Reads the setting, sends nothing."""
+    try:
+        if not is_listed(app_id):
+            return False
+        with _Apartment(), _factory(_MANAGER, "50ac103f-d235-4598-bbef-98fe4d1a3ad4") as manager, _Text(
+                app_id) as sender, manager.get(7, sender) as notifier:
+            return _may_notify(notifier) is False
+    except OSError:
+        return False
+
+
 def send(app_id, title, text, opens=""):
     """Show a notification, or raise. Never waits for a new shortcut: the next check can use it."""
     if not is_listed(app_id):

@@ -116,6 +116,7 @@ class App(QWidget):
         self.doubt = ""  # why the user should look at the name condition first
         self.folds, self.when_narrow = {}, []
         self.notice, self.page = "", ""
+        self.notices_off = self.asking = False  # whether Windows hides our notifications, and whether we are asking
         self.shown = None
 
         self.setWindowTitle(NAME)
@@ -312,8 +313,23 @@ class App(QWidget):
             seen = self.auto.look()
             if isValid(self.mail):
                 self.mail.arrived.emit(lambda: self.auto.seen(seen) and self._auto_changed())
+            if self.asking:  # Windows is slow to answer
+                return
+            self.asking = True
+            try:
+                off = self.auto.notices_off()
+            finally:
+                self.asking = False
+            if isValid(self.mail):
+                self.mail.arrived.emit(lambda: self._notices_seen(off))
         if not self.isMinimized():
             threading.Thread(target=look, daemon=True).start()
+
+    def _notices_seen(self, off):
+        if off != self.notices_off:
+            self.notices_off = off
+            if self.page == "list" and not self._choosing():  # else the next refresh shows it
+                self.show_list()
 
     # --- small parts --------------------------------------------------------------
 
@@ -1020,7 +1036,7 @@ class App(QWidget):
         known = ("on" if self.auto.on else "off") if state == "switching" else state
         title = summary.headline([status for _, status, _ in rules], known, last and datetime.fromisoformat(last),
                                  min((due for *_, due in rules), default=None), now)
-        return rules, known, title, self.notice, self.checking, now.date(), self.store.get("alive_time", "18:00")
+        return rules, known, title, self.notice, self.notices_off, self.checking, now.date(), self.store.get("alive_time", "18:00")
 
     def show_list(self):
         same_page = self.page == "list"
@@ -1047,6 +1063,8 @@ class App(QWidget):
         add.setObjectName("add-rule")
         stack(self.column, line_of(stack(column(), Text(title[0], "title"), 4, Text(title[1], ink="sub")),
                                    self.check_button, add), 20)
+        if self.notices_off and state != "off":
+            stack(self.column, Text(W.NOTICES_OFF, "strong", "unknown"), 16)
 
         groups = {name: [] for name in ("look", "early", "marked", "odd", "waiting", "normal")}
         for item in rules:
@@ -1065,9 +1083,13 @@ class App(QWidget):
         self.ready(top, keep)
         self.refresh_timer.start(3_000 if self.auto.state() == "starting" else REFRESH_MS)
 
+    @staticmethod
+    def _choosing():
+        return bool(QApplication.activePopupWidget() or QApplication.mouseButtons() or QApplication.activeModalWidget())
+
     def _refresh(self):
         self.notice = ""
-        if QApplication.activePopupWidget() or QApplication.mouseButtons() or QApplication.activeModalWidget():
+        if self._choosing():
             self.refresh_timer.start(1_000)  # not while the user is choosing something
         elif self._list_now() != self.shown:
             self.show_list()

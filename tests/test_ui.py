@@ -150,6 +150,51 @@ def test_a_missing_shortcut_is_made_when_the_window_opens(driver, world, tmp_pat
         assert (toast.read(shortcut) is not None) == on == ("추가했습니다" in driver.all_text())
 
 
+NOTICES_OFF = "Windows 설정에서 알림이 꺼져 있습니다. 문제가 있어도 알림이 표시되지 않습니다."
+
+
+def test_the_list_says_when_notifications_are_switched_off(driver, world, tmp_path, monkeypatch):
+    off, asked = [True], []
+    monkeypatch.setattr(toast, "switched_off", lambda app_id: (asked.append(app_id), off[0])[1])
+    world.rule("a_*.csv")
+    driver.tasks["시험용"] = []
+    driver.show_list()
+    driver.settle(0.4)
+    assert asked == [] and NOTICES_OFF not in driver.texts(), "a program without a sender of its own does not know"
+    driver.app.auto.shortcut = toast.Shortcut(str(tmp_path), "ResultChecker.Test")
+    driver.settle(0.4)
+    assert set(asked) == {"ResultChecker.Test"} and driver.texts().count(NOTICES_OFF) == 1
+    driver.look("알림 꺼짐")
+    off[0] = False
+    driver.settle(0.4)
+    assert NOTICES_OFF not in driver.texts(), "switched on again"
+    off[0] = True
+    driver.settle(0.4)
+    driver.press("자동 점검 켜짐")
+    driver.settle(0.4)
+    assert NOTICES_OFF not in driver.texts(), "without automatic checking there are none to miss"
+
+
+def test_a_slow_answer_about_notifications_does_not_hold_the_window(driver, world, tmp_path, monkeypatch):
+    asked = []
+
+    def slow(_):
+        asked.append(time.monotonic())
+        time.sleep(1.5)
+        return True
+    monkeypatch.setattr(toast, "switched_off", slow)
+    driver.app.auto.shortcut = toast.Shortcut(str(tmp_path), "ResultChecker.Test")
+    world.rule("a_*.csv")
+    driver.tasks["시험용"] = []
+    longest, until = 0, time.monotonic() + 1.2
+    while time.monotonic() < until:
+        started = time.monotonic()
+        driver.settle(0.01)
+        longest = max(longest, time.monotonic() - started)
+    assert len(asked) == 1 and longest < 0.5 and "자동 점검 켜짐" in driver.texts(), "one question at a time"
+    driver.settle(1)
+
+
 def test_switching_outside_the_window_is_noticed(driver, world):
     driver.example(world.write("매출_1.csv", rows(5), at("08:42", 13)))
     driver.press("계속 진행")

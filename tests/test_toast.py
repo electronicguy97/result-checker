@@ -152,6 +152,21 @@ def test_the_setting_decides(monkeypatch, answers, shown, error):
     assert windows.shown == shown
 
 
+@pytest.mark.parametrize("answer,off", [
+    (0, False), (1, True), (2, True), (3, True), (NEVER, False), (OSError(22, "x", None, -2147024891), False)])
+def test_switched_off_only_when_windows_says_so(monkeypatch, answer, off):
+    windows = Notifier(answer)
+    monkeypatch.setattr(toast, "is_listed", lambda _: True)
+    monkeypatch.setattr(toast, "_factory", lambda name, _: windows if name == toast._MANAGER else pytest.fail(name))
+    assert toast.switched_off("x") is off and windows.shown == 0
+    monkeypatch.setattr(toast, "is_listed", lambda _: False)
+    assert toast.switched_off("x") is False
+
+
+def test_a_sender_that_windows_does_not_list_is_not_called_switched_off():
+    assert toast.switched_off("ResultChecker.Test.Unknown") is False
+
+
 def test_a_new_shortcut_is_used_from_the_next_check_on(world, shortcut, monkeypatch):
     sent, old, listed = [], [], [False]
     real = toast.send
