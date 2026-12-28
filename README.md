@@ -52,7 +52,7 @@ Tested on one PC only (the Windows 11 PC it was made on). It hasn't been tried o
 - Problems found when you click "지금 점검" (Check now) in the window appear only in the list. No Windows notification is sent.
 - "AI 봇 오류 문구" (AI bot error text) looks for three strings only: `"$schema"`, `"properties"`, and `PENDING_DELIVERY_NOTICE`. It doesn't find other error messages. If your results always contain a certain word, set it as a required word (필수 단어).
 - The first row of a table is taken as the header. If there is a title row above the header, set the minimum rows (최소 행 수) to 2 so that a table with no data is caught. You can't use required columns (필수 열) with such a table.
-- It can't check files larger than 50 MB, or Excel files that unpack to more than 1 GB or hold an extreme amount of text.
+- It can't check files larger than 50 MB, or Excel files that unpack to more than 1 GB.
 - It guesses the naming pattern from the file you pick. Look over the list of matching files before you save.
 - It looks only in the folder you pick, not in subfolders.
 
