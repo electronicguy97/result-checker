@@ -2,10 +2,10 @@
 
 import os
 from datetime import datetime
-from fnmatch import fnmatch
 from statistics import median
 
 import engine
+import files
 import flow
 import names
 import words as W
@@ -47,7 +47,8 @@ def in_order(items):
 def _without_name(rule, reason):
     """The reason without the file name before it, but only where that certainly is one."""
     name, colon, rest = reason.partition(": ")
-    is_name = colon and ". " not in name and os.path.splitext(name)[1] and fnmatch(name, rule.pattern)
+    is_name = colon and ". " not in name and os.path.splitext(name)[1] and files.pattern_regex(rule.pattern).fullmatch(
+        files.norm(name))
     return rest if is_name else reason
 
 

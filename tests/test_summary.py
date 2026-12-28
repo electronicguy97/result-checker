@@ -1,5 +1,6 @@
 """The one-line answers of summary.py, without any window."""
 
+import unicodedata
 from types import SimpleNamespace
 
 import pytest
@@ -67,6 +68,12 @@ def test_the_order_of_the_list():
     ("*", "a.csv: 필수 열이 없습니다.", "필수 열이 없습니다."),
     ("재고_*.xlsx", "매출_1.xlsx: 필수 열이 없습니다.", "매출_1.xlsx: 필수 열이 없습니다."),
     ("재고_*.xlsx", "파일이 없습니다.", "파일이 없습니다."),
+    ("결과[1].xlsx", "결과[1].xlsx: 필수 열이 없습니다.", "필수 열이 없습니다."),
+    ("결과[1]_*.csv", "결과[1]_0114.CSV: 필수 열이 없습니다.", "필수 열이 없습니다."),
+    ("결과[1].xlsx", "결과1.xlsx: 필수 열이 없습니다.", "결과1.xlsx: 필수 열이 없습니다."),
+    ("결과?.csv", "결과1.csv: 필수 열이 없습니다.", "결과1.csv: 필수 열이 없습니다."),
+    (" 재고.csv ", "재고.csv: 필수 열이 없습니다.", "필수 열이 없습니다."),
+    ("재고.csv", unicodedata.normalize("NFD", "재고.csv") + ": 필수 열이 없습니다.", "필수 열이 없습니다."),
     ("*.csv", "09:00까지 새 파일이 생성되지 않았습니다. 가장 최근 파일: 1.csv", "09:00까지 새 파일이 생성되지 않았습니다. 가장 최근 파일: 1.csv"),
 ])
 def test_the_row_leaves_out_only_the_name_of_the_file(pattern, reason, short):
