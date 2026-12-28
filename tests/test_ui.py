@@ -317,6 +317,67 @@ def test_going_back_asks_for_the_file_again_and_keeps_the_answers(driver, world)
     assert "등록된 규칙 없음" in driver.texts() and driver.app.draft is None
 
 
+def change_every_condition(driver):
+    """Other answers than the usual ones to everything that is asked about a table."""
+    app = driver.app
+    for key in ("columns", "banned", "check_nonempty", "allow_same", "min_rows", "words", "bot_errors", "push"):
+        app.vars[key].setChecked(not app.vars[key].isChecked())
+    app.boxes["banned"].setPlainText("실패")
+    app.boxes["words"].setPlainText("합계")
+    app.hour.setCurrentText("07")
+    driver.press("평일만")
+
+
+@pytest.mark.parametrize("while_reading", [False, True])
+def test_a_new_rule_takes_only_the_deadline_along_to_another_file(driver, world, monkeypatch, while_reading):
+    from store import Rule
+    first = world.write("가_1.csv", "price,item\n1,2\n", at("08:42", 13))
+    second = world.write("나_1.csv", "time,id\n3,4\n", at("08:42", 13))
+    driver.example(first)
+    driver.fold(CONDITIONS)
+    if while_reading:
+        go, read = threading.Event(), files.read_bytes
+        monkeypatch.setattr(files, "read_bytes", lambda path: go.wait(10) and read(path))
+        driver.app.use_example(str(second))
+        driver.app.vars["columns"].setChecked(True)
+        driver.app.vars["check_nonempty"].setChecked(False)
+        driver.app.vars["push"].setChecked(True)
+        go.set()
+        driver.settle()
+    else:
+        change_every_condition(driver)
+        driver.app.use_example(str(second))
+        driver.settle()
+        assert driver.app.hour.currentText() == "07" and [day.isChecked() for day in driver.app.days] == [True] * 5 + [False] * 2
+    assert driver.app.boxes["columns"].toPlainText().split() == ["time", "id"] and driver.app.vars["push"].isChecked()
+    driver.click(driver.app.next_buttons[0])
+    assert "실패" not in driver.texts() and "통과" in driver.texts()
+    driver.press("저장만 하기")
+    [saved] = world.store.rules()
+    usual = Rule("", "", "")
+    for name in ("columns", "banned", "words", "min_rows", "check_new", "check_nonempty", "allow_same", "source", "source_sheet"):
+        assert getattr(saved, name) == getattr(usual, name), name
+    assert saved.push and saved.name.startswith("나") and saved.kind == "csv"
+
+
+@pytest.mark.parametrize("which", ["the same file again", "a rule that is there already"])
+def test_the_conditions_stay_where_the_rule_stays(driver, world, which):
+    first = world.write("가_1.csv", "price,item\n1,2\n", at("08:42", 13))
+    second = world.write("나_1.csv", "price,item\n3,4\n", at("08:42", 13))
+    if which == "the same file again":
+        driver.example(first)
+    else:
+        driver.app.edit(world.rule("가_*.csv", example=str(first)))
+        driver.settle()
+    change_every_condition(driver)
+    driver.app.use_example(str(first if which == "the same file again" else second))
+    driver.settle()
+    driver.app.keep_all()
+    draft = driver.app.draft
+    assert (draft.columns, draft.check_nonempty, draft.allow_same, draft.words, draft.min_rows, draft.push) == (
+        ["price", "item"], False, True, ["합계"], 1, True) and "실패" in draft.banned
+
+
 def test_a_rule_is_added_without_another_page(driver, world):
     path = world.write("매출_1.csv", rows(5), at("08:42", 13))
     world.rule("a_*.csv", name="가")

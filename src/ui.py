@@ -531,15 +531,19 @@ class App(QWidget):
             self.keep_what_is_valid()
         if self.draft is None:
             self.unfolded = set()
+        # The conditions of a new rule are about its file. An older rule keeps them, whatever file shows them.
+        conditions = self.draft is not None and (
+            self.draft.id is not None or os.path.normcase(path) == os.path.normcase(self.draft.example))
         self.draft = flow.new_draft(path, self.draft)
         self.doubt = flow.name_doubt(self.draft)
         if self.doubt:
             self.unfolded.add("names")
-        self.load_example()
+        self.load_example(conditions=conditions)
 
-    def load_example(self, same_file=False, go_on=False):
+    def load_example(self, same_file=False, go_on=False, conditions=True):
         """Read the example file, then show the form. If it is the file of the form that is shown, all answers given
-        meanwhile stay. go_on: leave the form at once, unless there were any."""
+        meanwhile stay. go_on: leave the form at once, unless there were any. conditions: whether those of the form that
+        is shown are for another file, too."""
         rule, page = self.draft, self.page
         self.reading, self.new_file = reading, _ = object(), not same_file
         self.setCursor(Qt.WaitCursor)
@@ -572,7 +576,7 @@ class App(QWidget):
                     self.show_mistake(e)
                     return
             elif page == "setup":
-                self.keep_what_is_valid()
+                self.keep_what_is_valid(conditions)
             changed = self.draft != rule
             self.reading, self.new_file, self.example, self.unread = None, False, info, bool(info["error"])
             if not info["error"]:
@@ -942,6 +946,9 @@ class App(QWidget):
             self.draft, {key: box.isChecked() for key, box in self.vars.items()},
             {**texts, "min_rows": self.min_rows.text()}, self.source, self._sheet(self.source_sheet))
 
+    def keep_push(self):
+        self.draft = replace(self.draft, push=self.vars["push"].isChecked())
+
     @staticmethod
     def _sheet(combo):
         return "" if combo.currentText() == FIRST_SHEET else combo.currentText()
@@ -951,8 +958,8 @@ class App(QWidget):
         self.keep_when()
         self.keep_conditions()
 
-    def keep_what_is_valid(self):
-        for keep in (self.keep_when, self.keep_conditions):
+    def keep_what_is_valid(self, conditions=True):
+        for keep in (self.keep_when, self.keep_conditions if conditions else self.keep_push):
             try:
                 keep()
             except Mistake:
