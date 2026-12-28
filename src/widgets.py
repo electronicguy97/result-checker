@@ -295,7 +295,7 @@ class Button(QPushButton):
 
 
 def acts_on_target(button, action):
-    """Call action(target) for a click, unless the button came to stand for something else since it was first pressed.
+    """Call action(*target) for a click, unless the button came to stand for something else since it was first pressed.
     Qt says pressed again when a mouse that holds the button comes back to it."""
     def pressed():
         if not button.down and not (button.held and QApplication.mouseButtons() & Qt.LeftButton):
@@ -304,7 +304,7 @@ def acts_on_target(button, action):
 
     def clicked():
         if button.target is not None and button.target == button.aim:
-            action(button.target)
+            action(*button.target)
     button.pressed.connect(pressed)
     button.released.connect(lambda: setattr(button, "down", False))
     button.clicked.connect(lambda *_: clicked())

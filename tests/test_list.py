@@ -17,6 +17,7 @@ import widgets
 from conftest import DEADLINE, at
 from engine import NORMAL, PROBLEM, UNKNOWN, Verdict
 from qt_driver import Driver
+from store import Store
 from test_engine import rows
 
 NO_FILE = "09:00까지 새 파일이 생성되지 않았습니다. 이름 조건에 맞는 파일이 없습니다."
@@ -455,6 +456,46 @@ def test_a_held_button_keeps_what_it_was_first_pressed_for(driver, world):
     app.pick(a.id)
     driver.click(mark)
     assert set(marks(world)) == {a.id}
+
+
+@pytest.mark.parametrize("marked", [False, True])
+@pytest.mark.parametrize("way", ["space", "mouse", "both", "late"])
+def test_marking_a_false_alarm_never_does_the_opposite(driver, world, way, marked):
+    """Another window marks the same result, or takes the mark back, while the button is held or before the list knows."""
+    rule = judged(world, "가", PROBLEM)
+    other = Store(str(world.folder.parent / "data"))
+    result = world.store.last_result(rule.id)
+    if marked:
+        other.toggle_false_alarm(result["id"], at("09:01"))
+    driver.show_list()
+    app, mark = driver.app, driver.app.listing.pane.mark
+    app.pick(rule.id)  # with a mark, the list does not do it
+    mark.setFocus(Qt.TabFocusReason)
+    if way in ("space", "both"):
+        QTest.keyPress(mark, Qt.Key_Space)
+    elif way == "mouse":
+        QTest.mousePress(mark, Qt.LeftButton)
+    other.toggle_false_alarm(result["id"], at("09:01"))
+    other.close()
+    before = [(row["what"], row["at"]) for row in world.store.db.execute("SELECT * FROM log")]
+    if way == "late":
+        QTest.keyClick(mark, Qt.Key_Return)
+    else:
+        app.fill_list()
+        driver.settle(0.02)
+        assert mark.hasFocus() and mark.text() == ("잘못된 알림으로 표시" if marked else "표시 취소")
+        if way == "both":
+            QTest.keyClick(mark, Qt.Key_Return)
+        if way == "mouse":
+            QTest.mouseRelease(mark, Qt.LeftButton)
+        else:
+            QTest.keyRelease(mark, Qt.Key_Space)
+    driver.settle(0.02)
+    assert bool(marks(world)) is not marked, "it is as the user wanted it"
+    assert [(row["what"], row["at"]) for row in world.store.db.execute("SELECT * FROM log")] == before
+    assert driver.under()[0] == "가" and mark.text() == ("잘못된 알림으로 표시" if marked else "표시 취소")
+    QTest.keyClick(mark, Qt.Key_Return)
+    assert bool(marks(world)) is marked and mark.hasFocus(), "a new press is for what it says now"
 
 
 def test_a_new_problem_that_the_list_chose_was_not_looked_at_yet(driver, world):

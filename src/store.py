@@ -201,12 +201,16 @@ class Store:
         return self.db.execute(
             "SELECT 1 FROM results WHERE rule_id=? AND state='정상' LIMIT 1", (rule_id,)).fetchone() is not None
 
-    def toggle_false_alarm(self, result_id, now):
+    def toggle_false_alarm(self, result_id, now, was=None):
+        """Mark a result, or take the mark back. was: whether the user saw it marked; if it is not so, nothing changes."""
         with self.db:
             row = self.db.execute("SELECT rule_id, false_alarm_at FROM results WHERE id=?", (result_id,)).fetchone()
-            marked = None if row["false_alarm_at"] else now.isoformat()
-            self.db.execute("UPDATE results SET false_alarm_at=? WHERE id=?", (marked, result_id))
-            self._log(now, row["rule_id"], "잘못된 경보 표시" if marked else "잘못된 경보 표시 취소", str(result_id))
+            was = bool(row["false_alarm_at"]) if was is None else was
+            changed = self.db.execute(
+                "UPDATE results SET false_alarm_at=? WHERE id=? AND (false_alarm_at IS NOT NULL)=?",
+                (None if was else now.isoformat(), result_id, was)).rowcount
+            if changed:
+                self._log(now, row["rule_id"], "잘못된 경보 표시 취소" if was else "잘못된 경보 표시", str(result_id))
 
     # settings and log
 

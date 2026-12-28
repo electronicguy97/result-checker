@@ -1274,8 +1274,8 @@ class App(QWidget):
             announce(listing.table, text)
         self.told = set(new)
         if focus and focus is not listing and listing.isAncestorOf(focus) and (
-                not focus.isVisibleTo(self) or focus in pane.aimed and focus.target != target):
-            self._focus_rule()  # never on a button that stands for something else than a moment ago
+                not focus.isVisibleTo(self) or focus in pane.aimed and focus.target[:1] != target[:1]):
+            self._focus_rule()  # never on a button for another rule or result than a moment ago
 
     def _show_pane(self, rule, status, due):
         pane, kind = self.listing.pane, summary.group(status)
@@ -1293,8 +1293,8 @@ class App(QWidget):
         for button, text in ((pane.folder, W.OPEN_FOLDER), (pane.edit, W.EDIT), (pane.mark, W.UNMARK if status.false_alarm else W.MARK)):
             button.setText(text)
             button.setAccessibleName(f"{rule.name} {text}")
-        pane.folder.target = pane.edit.target = rule.id
-        pane.mark.target = status.result_id
+        pane.folder.target = pane.edit.target = (rule.id,)
+        pane.mark.target = (status.result_id, status.false_alarm)
         pane.view.setAccessibleName(f"{rule.name} {W.RESULT}")
         pane.mark.setVisible(status.state == PROBLEM and status.phase != flow.EARLY)
         pane.show_step(len(self.look_at), self.look_at.index(rule.id) + 1 if rule.id in self.look_at else None,
@@ -1371,8 +1371,8 @@ class App(QWidget):
         self.unfolded = set()
         self.load_example()
 
-    def false_alarm(self, result_id):
-        self.store.toggle_false_alarm(result_id, self.clock.now())
+    def false_alarm(self, result_id, was):
+        self.store.toggle_false_alarm(result_id, self.clock.now(), was)
         self.fill_list()
 
     def check_now(self):
