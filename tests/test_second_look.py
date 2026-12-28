@@ -885,6 +885,66 @@ def test_first_verdicts_have_no_time_limit(world, monkeypatch):
     assert [title for title, _ in world.notices] == ["문제 있음: 가 외 1건", "문제 있음: 다"]
 
 
+def many_candidates(world, n=6):
+    """A rule whose result passed early and is empty by now, next to n files that do not meet its conditions either."""
+    passed(world, "결과_0.csv", pattern="결과_*.csv")
+    world.write("결과_0.csv", b"", at("08:55"))
+    for i in range(1, n + 1):
+        world.write(f"결과_{i}.csv", HEAD, at("08:50") + timedelta(minutes=i))
+
+
+def test_a_second_look_stops_between_files_and_says_nothing_yet(world, monkeypatch):
+    many_candidates(world)
+    new_problems(world, "나")
+    before = world.store.last_result(1), world.store.known(1)
+    with monkeypatch.context() as patch:
+        names = slow(world, patch, 2, "결과_")
+        assert len(world.check(at("09:01"))) == 1, "only the other rule"
+    assert names == ["나.csv", "결과_0.csv", "결과_6.csv", "결과_5.csv"], "no more after five minutes"
+    assert (world.store.last_result(1), world.store.known(1)) == before and world.store.second_look_at(1) is None
+    [(state, reason)] = world.check(at("09:08"))
+    assert state == PROBLEM and "결과_0.csv: 빈 파일입니다" in reason and len(world.notices) == 2
+
+
+def test_a_second_look_that_never_gets_through_its_files_is_noted(world, monkeypatch):
+    many_candidates(world)
+    before = world.store.last_result(1), world.store.known(1)
+    slow(world, monkeypatch, 2)
+    assert world.check(at("09:01")) == [] and world.store.second_look_at(1) is None
+    assert world.check(at("09:08")) == [] and world.notices == []
+    assert world.store.last_result(1) == {
+        **before[0], "reason": f"{before[0]['reason']}. {NOT_SEEN} 점검할 파일이 많아 시간이 모자랐습니다."}
+    assert world.store.known(1) == before[1] and world.store.second_look_at(1) == DEADLINE
+
+
+def test_a_second_look_that_finds_its_answer_late_keeps_it(world, monkeypatch):
+    """The limit is for going on to another file. What is known by then is enough here."""
+    passed(world)
+    world.write("결과.csv", b"", at("08:55"))
+    slow(world, monkeypatch, 7)
+    assert [state for state, _ in world.check(at("09:01"))] == [PROBLEM] == [row(world)["state"]]
+
+
+def test_the_next_deadline_does_not_wait_for_a_second_look_that_stops_between_files(world, monkeypatch):
+    passed(world, "결과_0.csv", pattern="결과_*.csv", hours=24)
+    world.write("결과_0.csv", b"", at("08:55"))
+    for i in range(1, 6):
+        world.write(f"결과_{i}.csv", HEAD, at("08:50") + timedelta(minutes=i))
+    world.write("결과_다음.csv", rows(7), DEADLINE + timedelta(seconds=30))
+    slow(world, monkeypatch, 2)
+    assert [state for state, _ in world.check(at("09:01"))] == [NORMAL] and world.last()["file"] == "결과_다음.csv"
+    assert row(world)["state"] == NORMAL and world.store.second_look_at(1) is None and world.notices == []
+
+
+@pytest.mark.parametrize("jump", [-60, 60])
+def test_the_limit_does_not_follow_the_clock_of_the_computer(world, monkeypatch, jump):
+    """The clock is put right by minutes while the first of two results is looked at again."""
+    rules = emptied(world, "가", "나")
+    monkeypatch.setattr(world, "monotonic", lambda: 0, raising=False)
+    slow(world, monkeypatch, jump, "가.csv")
+    assert len(world.check(at("09:01"))) == 2 and states(world, rules) == [PROBLEM] * 2
+
+
 # --- a check that is stopped --------------------------------------------------------------
 
 class Stopped(BaseException):
