@@ -512,6 +512,50 @@ def test_a_new_problem_that_the_list_chose_was_not_looked_at_yet(driver, world):
     assert driver.app.unseen == set() and not driver.app.listing.new.isVisible() and driver.app.by_user
 
 
+@pytest.mark.parametrize("large", [False, True])
+@pytest.mark.parametrize("look", ["보기", "row", "folder", "folder with the mouse", "mark"])
+def test_the_keyboard_on_a_button_only_holds_the_rule(driver, world, monkeypatch, look, large):
+    """The rule stays under the table then, but it was not looked at before the user does something with it."""
+    a, b = judged(world, "가", NORMAL), judged(world, "나", NORMAL)
+    driver.show_list()
+    app, pane = driver.app, driver.app.listing.pane
+    opened = []
+    monkeypatch.setattr(app, "open_folder", opened.append)
+    app.listing.table.setFocus()
+    becomes(world, a, PROBLEM)
+    refresh(driver)
+    small(driver) if large else None
+    assert driver.under()[0] == "가" and app.unseen == {a.id}
+    driver.key(Qt.Key_Return)
+    assert app.focusWidget() is pane.folder
+    for _ in range(3):
+        refresh(driver)
+    strip = app.listing.title.show_new if large else app.listing.new
+    assert app.unseen == {a.id} and strip.isVisible() and driver.said.count("새로 확인이 필요합니다: 가") == 1
+    QTest.mousePress(pane.folder, Qt.LeftButton)
+    QTest.mouseRelease(pane.folder, Qt.LeftButton, Qt.NoModifier, OUTSIDE)
+    refresh(driver)
+    assert app.unseen == {a.id} and strip.isVisible() and opened == [], "not pressed after all"
+    becomes(world, a, NORMAL), becomes(world, b, PROBLEM)
+    refresh(driver)
+    assert driver.under()[0] == "가" and app.unseen == {b.id}, "it stays, whatever else comes"
+    becomes(world, a, PROBLEM)
+    refresh(driver)
+    assert app.unseen == {a.id, b.id}
+    if look == "보기":
+        driver.click(strip if large else strip.button)
+    elif look == "row":
+        driver.click_row("가")
+    elif look == "mark":
+        driver.click(pane.mark)
+    elif look == "folder":
+        driver.key(Qt.Key_Return)
+    else:
+        driver.click(pane.folder)
+    assert app.unseen == {b.id} and strip.isVisible() and driver.under()[0] == "가"
+    assert opened == ([a.folder] if "folder" in look else [])
+
+
 def test_the_button_for_new_problems_keeps_the_keyboard(driver, world):
     rules = [judged(world, name, state) for name, state in (("가", PROBLEM), ("나", NORMAL), ("다", NORMAL))]
     driver.show_list()

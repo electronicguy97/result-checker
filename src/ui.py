@@ -173,7 +173,8 @@ class App(QWidget):
         self.notice, self.page = "", ""
         self.keep_notice = False  # whether something new could not be shown yet, because the user was choosing something
         self.notices_off = self.asking = False  # whether Windows hides our notifications, and whether we are asking
-        self.chosen, self.by_user = None, False  # the rule under the table, and whether the user chose it
+        self.chosen = None  # the rule under the table
+        self.by_user = self.looked = False  # whether it stays there, being used, and whether the user looked at it
         self.items = {}  # {id: (rule, status, next deadline)} of the list
         self.looking = None  # the rules that needed a look when the list was filled the last time
         self.unseen, self.told = set(), set()  # those that came since then, until they are looked at; those read aloud
@@ -214,11 +215,12 @@ class App(QWidget):
         on_click(listing.notices.button, self.open_notices)
         on_click(listing.pick, self.pick_example)
         on_click(listing.pane.next, self.show_next)
-        acts_on_target(listing.pane.folder, lambda rule_id: self.open_folder(self.items[rule_id][0].folder))
-        acts_on_target(listing.pane.edit, lambda rule_id: self.edit(self.items[rule_id][0]))
-        acts_on_target(listing.pane.mark, self.false_alarm)
+        for button, action in ((listing.pane.folder, lambda rule_id: self.open_folder(self.items[rule_id][0].folder)),
+                               (listing.pane.edit, lambda rule_id: self.edit(self.items[rule_id][0])),
+                               (listing.pane.mark, self.false_alarm)):
+            acts_on_target(button, self._looking_at_it(action))
         for button in listing.pane.aimed:
-            button.pressed.connect(self._chosen_by_user)  # the mouse does not bring the keyboard along
+            button.pressed.connect(self._pin)  # the mouse does not bring the keyboard along
         listing.table.picked.connect(self.pick)
         listing.table.entered.connect(lambda: listing.pane.folder.setFocus(Qt.TabFocusReason))
         listing.table.reached.connect(listing.show_row)
@@ -368,7 +370,7 @@ class App(QWidget):
             self.ring.follow(None, self)
             return
         if listing.pane.isAncestorOf(now) and now is not listing.pane.name:  # about to do something with this rule
-            self._chosen_by_user()
+            self._pin()
         host = next((h for h in (self.body, listing.content) if h and h.isAncestorOf(now)), self)
         self.ring.follow(now, host)
         if host is self.body:
@@ -623,7 +625,7 @@ class App(QWidget):
 
     def cancel(self):
         if self.draft and self.draft.id:
-            self.chosen, self.by_user = self.draft.id, True
+            self._choose_by_user(self.draft.id)
         self.draft = None
         self.show_list()
 
@@ -1164,7 +1166,7 @@ class App(QWidget):
         def then(rule_id):
             self.saving, self.draft = False, None
             self.notice = W.SAVED.format(name=rule.name)
-            self.chosen, self.by_user = rule_id, True
+            self._choose_by_user(rule_id)
             self.show_list()
             if then_turn_on:
                 self.turn_on()
@@ -1241,9 +1243,20 @@ class App(QWidget):
     def _choose(self, asking):
         """Which rule is under the table. asking: those that ask for a look, from the top."""
         if self.chosen not in self.items or not self.by_user and self.chosen not in asking:
-            self.chosen, self.by_user = asking[0] if asking else None, False
+            self.chosen, self.by_user, self.looked = asking[0] if asking else None, False, False
 
-    def _chosen_by_user(self):
+    def _choose_by_user(self, rule_id):
+        self.chosen, self.by_user, self.looked = rule_id, True, True
+
+    def _looking_at_it(self, action):
+        def act(*target):
+            self._choose_by_user(self.chosen)
+            self._show_chosen()
+            action(*target)
+        return act
+
+    def _pin(self):
+        """The user is about to do something with this rule, but may not have noticed what the list chose."""
         self.by_user = self.chosen is not None
 
     def _show_chosen(self, rows=None):
@@ -1251,7 +1264,7 @@ class App(QWidget):
         listing, pane = self.listing, self.listing.pane
         focus = self.focusWidget()
         target = focus.target if focus in pane.aimed else None
-        if self.by_user:  # else the list went there by itself, perhaps unnoticed
+        if self.looked:  # else the list went there by itself, perhaps unnoticed
             self.unseen.discard(self.chosen)
         new = [i for i in self.items if i in self.unseen] if not self.quiet else []
         names = "" if not new else self.items[new[0]][0].name
@@ -1315,7 +1328,7 @@ class App(QWidget):
         """The user chooses a rule. jump: not with the keys of the table, which stay with its row."""
         if rule_id != self.chosen:
             self.listing.pane.view.verticalScrollBar().setValue(0)
-        self.chosen, self.by_user = rule_id, True
+        self._choose_by_user(rule_id)
         self._show_chosen()
         if jump:
             self.listing.table.scrollTo(self.listing.table.currentIndex())
