@@ -15,6 +15,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 import engine
+import files
 import theme
 import toast
 import windows
@@ -842,6 +843,13 @@ def test_input_mistakes_are_explained_where_they_are(driver, world):
     driver.look("원본 고름")
     driver.press("다음")
     assert "결과가 5행으로 원본 7행보다 적습니다." in driver.all_text()
+
+
+def test_an_example_that_is_too_large_when_unpacked(driver, world, monkeypatch):
+    large = world.write("큰 파일.xlsx", excel(5), at("08:50", 13))
+    monkeypatch.setattr(files, "MAX_UNPACKED", 1000)
+    driver.example(large)
+    assert "압축을 풀면 너무 커서 읽을 수 없는 파일입니다." in driver.texts()
 
 
 def test_unreadable_and_opaque_examples(driver, world):

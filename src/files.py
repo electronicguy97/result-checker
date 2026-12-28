@@ -15,10 +15,14 @@ from dataclasses import dataclass, field
 from datetime import date
 from itertools import islice, zip_longest
 
-from openpyxl import load_workbook
+from openpyxl.reader.excel import ExcelReader
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
 MAX_BYTES = 50 * 1024 * 1024
+# A small file can unpack to thousands of times its size. Real workbooks of 50 MB unpack to about 0.8 GB at the most.
+MAX_UNPACKED = 2 * 1024 * 1024 * 1024
+MAX_PART = 64 * 1024 * 1024  # of a workbook's styles and the like, which take some 25 times their size in memory
+PIECE = 65536  # bytes to unpack at once
 EXCEL_CELL_LIMIT = 32767
 CSV_EXT = {".csv", ".tsv"}
 EXCEL_EXT = {".xlsx", ".xlsm"}
@@ -235,9 +239,51 @@ def _is_formula(value):
     return isinstance(value, (ArrayFormula, DataTableFormula)) or (isinstance(value, str) and value.startswith("="))
 
 
+class _Part:
+    """One part of a workbook, unpacked in small pieces and only up to a limit."""
+
+    def __init__(self, part):
+        self.part, self.size, self.limit = part, 0, MAX_UNPACKED
+
+    def read(self, size=-1):
+        if size < 0:  # to be held in memory whole
+            self.limit = MAX_PART
+            return b"".join(iter(lambda: self.read(PIECE), b""))
+        piece = self.part.read(min(size, PIECE))
+        self.size += len(piece)
+        if self.size > self.limit:
+            raise _too_large()
+        return piece
+
+    def close(self):
+        self.part.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+class _Parts(zipfile.ZipFile):
+    def open(self, name, *args, **kw):
+        _check_method(self.getinfo(name))
+        return _Part(super().open(name, *args, **kw))
+
+
+def _open_workbook(data, data_only=False):
+    """openpyxl's load_workbook for reading, with limits on what it unpacks."""
+    reader = ExcelReader(io.BytesIO(data), read_only=True, data_only=data_only)
+    reader.archive = _Parts(io.BytesIO(data))
+    if sum(part.file_size for part in reader.archive.infolist()) > MAX_UNPACKED:
+        raise _too_large()
+    reader.read()
+    return reader.wb
+
+
 def _excel_rows(data, sheet):
     def raw(data_only):
-        book = load_workbook(io.BytesIO(data), read_only=True, data_only=data_only)
+        book = _open_workbook(data, data_only)
         ws = next((s for s in book.worksheets if s.title == sheet), None) if sheet else book.worksheets[0]
         if ws is None:
             raise KeyError(sheet)
@@ -259,20 +305,43 @@ def _excel_rows(data, sheet):
 
 def sheet_names(data):
     try:
-        return [s.title for s in load_workbook(io.BytesIO(data), read_only=True).worksheets]
+        return [s.title for s in _open_workbook(data).worksheets]
+    except Unreadable:
+        raise
     except Exception:
         raise Unreadable("엑셀 파일을 열 수 없습니다. 손상됐거나 암호가 설정되어 있습니다.") from None
 
 
+def _too_large():
+    return Unreadable("압축을 풀면 너무 커서 읽을 수 없는 파일입니다.")
+
+
+def _check_method(part):
+    # Workbooks may only use these two. The others can unpack a few bytes to gigabytes in one step.
+    if part.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+        raise Unreadable("엑셀이 쓰지 않는 방식으로 압축되어 읽을 수 없는 파일입니다.")
+
+
 def fingerprint(data, kind):
-    """SHA-256 of the content. Excel files embed their save time, so that part is left out."""
+    """SHA-256 of the content. Excel files embed their save time, so that part is left out. Raises Unreadable for a
+    workbook that is too large when unpacked."""
     digest = hashlib.sha256()
     if kind == "excel":
         try:
+            size = 0  # of what comes out: the sizes written in the file may be wrong
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 for name in sorted(n for n in z.namelist() if not n.startswith("docProps/")):
-                    digest.update(name.encode() + b"\0" + z.read(name))
+                    _check_method(z.getinfo(name))
+                    digest.update(name.encode() + b"\0")
+                    with z.open(name) as part:
+                        while piece := part.read(PIECE):
+                            digest.update(piece)
+                            size += len(piece)
+                            if size > MAX_UNPACKED:
+                                raise _too_large()
             return digest.hexdigest()
+        except Unreadable:
+            raise
         except Exception:
             digest = hashlib.sha256()  # not a readable workbook: use the raw bytes
     digest.update(data)
@@ -292,6 +361,8 @@ def parse(data, kind, sheet=""):
             if sheet and e.args == (sheet,):
                 raise MissingSheet(sheet) from None
             raise Broken("엑셀 파일을 열 수 없습니다. 손상됐거나 암호가 설정되어 있습니다.") from None
+        except Unreadable:
+            raise
         except Exception as e:
             encrypted = data.startswith(b"\xd0\xcf\x11\xe0") and "EncryptedPackage".encode("utf-16-le") in data
             raise (Unreadable if encrypted or isinstance(e, MemoryError) else Broken)(

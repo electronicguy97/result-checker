@@ -223,6 +223,14 @@ def _not_new(rule, known):
     return known if rule.check_new and not rule.allow_same else {}
 
 
+def _is_same(data, sha):
+    """Whether this content has this fingerprint, in whichever way the rule read the file then."""
+    try:
+        return sha in (files.fingerprint(data, kind) for kind in ("file", "excel"))
+    except Unreadable:  # too large when unpacked; what has a fingerprint was not
+        return False
+
+
 def _judge(rule, name, stat, before, deadline, known, passed=None, source_until=None):
     """The verdict on one file. known: the content that is not new. passed: a fingerprint, from before the rule was
     perhaps edited to read the file in another way. source_until: see check_content."""
@@ -233,7 +241,7 @@ def _judge(rule, name, stat, before, deadline, known, passed=None, source_until=
         if stat_now != stat:
             raise Busy("파일을 저장하는 중입니다.")
         sha = files.fingerprint(data, rule.kind)
-        if sha in known or passed and passed in (files.fingerprint(data, kind) for kind in ("file", "excel")):
+        if sha in known or passed and _is_same(data, passed):
             return Verdict("same", "", file=name, sha=sha)
         verdict = check_content(rule, data, source_until)
     except Busy as e:
@@ -572,9 +580,9 @@ def fingerprint_existing(rule):
     for name in _snapshot_or_empty(rule):
         try:
             data, _ = files.read_bytes(os.path.join(rule.folder, name))
+            found.append((files.fingerprint(data, rule.kind), name))
         except (Busy, Unreadable):
             continue
-        found.append((files.fingerprint(data, rule.kind), name))
     return found
 
 
