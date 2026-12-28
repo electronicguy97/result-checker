@@ -206,7 +206,8 @@ def test_a_task_switched_off_in_windows_counts_as_off(monkeypatch, code, xml, on
 def test_task_scheduler_is_called_by_its_full_path(tmp_path, monkeypatch):
     query = ["/query", "/tn", "결과 확인 도구 시험, 없는 작업"]  # only asks, for a task that does not exist
     program = windows.system_program("schtasks.exe")
-    real = subprocess.run([program, *query], capture_output=True, text=True, encoding="oem", errors="replace")
+    real = subprocess.run([program, *query], capture_output=True, text=True, encoding="oem", errors="replace",
+                          creationflags=subprocess.CREATE_NO_WINDOW)  # its language is that of the console it runs in
     shutil.copy(windows.system_program("hostname.exe"), tmp_path / "schtasks.exe")
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)  # some shells set it
