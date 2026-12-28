@@ -602,12 +602,14 @@ class App(QWidget):
 
     def _names_fold(self, page):
         rule, info = self.draft, self.example
+        # A sheet that cannot be seen in the file now is still the answer.
+        sheets = info["sheets"] + [rule.sheet] * bool(rule.sheet and rule.sheet not in info["sheets"])
         self.found_title, self.found = Text("", "strong"), QListWidget()
         place, box = self.setting_fold(
             "names", self.keep_names, lambda: self.names_note)
         self.name, self.pattern = QLineEdit(rule.name), QLineEdit(rule.pattern)
         self.kind = Combo(list(KINDS.values()), KINDS[rule.kind], W.KIND)
-        self.sheet = Combo([FIRST_SHEET, *info["sheets"]], rule.sheet or FIRST_SHEET, W.SHEET)
+        self.sheet = Combo([FIRST_SHEET, *sheets], rule.sheet or FIRST_SHEET, W.SHEET)
         self.found.setFixedHeight(142)
         self.found.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.found.setAccessibleName(W.MATCHES)
@@ -616,7 +618,7 @@ class App(QWidget):
               self._field(W.FILE_NAME, self.pattern, 4, Text(
                   W.FILE_NAME_HELP, "small", "sub"), self.error_text("pattern"), fill=True),
               self._field(W.KIND, self.kind))
-        if info["sheets"]:
+        if sheets:
             box.addLayout(self._field(W.SHEET, self.sheet))
         stack(box, self.found_title, 8, self.found)
         self.kind.activated.connect(lambda _: self.kind_changed())
@@ -729,6 +731,8 @@ class App(QWidget):
         else:
             self.found_title.setText(W.MATCHES_COUNT.format(n=len(matched)))
             self.names_note = W.NAMES_NOTE.format(name=self.name.text().strip(), n=len(matched))
+            if self.draft.sheet:
+                self.names_note += W.SHEET_NOTE.format(sheet=self.draft.sheet)
             for name, (_, mtime) in sorted(matched.items(), key=lambda i: -i[1][1])[:200]:
                 self.found.addItem(f"{when(datetime.fromtimestamp(mtime / 1e9), now)}    {name}")
             typed = replace(self.draft, pattern=self.pattern.text().strip())
@@ -907,6 +911,8 @@ class App(QWidget):
         add(W.WHEN_ROW, Text(flow.when_text(rule)), W.CHANGE, self.show_setup)
         add(W.FILE_ROW, stack(column(), Text(rule.pattern), Text(rule.folder, "small", "sub")), W.CHANGE,
             lambda: self.show_setup("names"))
+        if rule.kind == "excel":
+            add(W.SHEET, Text(rule.sheet or FIRST_SHEET), W.CHANGE, lambda: self.show_setup("names"))
         self.matches = column()
         add(W.MATCHES_ROW, self.matches)
         self.show_matches()

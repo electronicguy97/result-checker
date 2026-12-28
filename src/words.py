@@ -77,6 +77,7 @@ KIND = "종류"
 SHEET = "점검할 시트"
 MATCHES = "이름 조건에 맞는 파일"
 NAMES_NOTE = "{name}, 파일 {n:,}개"
+SHEET_NOTE = ", '{sheet}' 시트"
 MATCHES_COUNT = "이름 조건에 맞는 파일 {n:,}개"
 NO_FOLDER = "폴더를 열 수 없습니다."
 

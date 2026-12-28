@@ -581,6 +581,76 @@ def test_the_question_has_a_safe_default(driver, monkeypatch):
     assert driver.app.ask("지울까요?", "", "삭제") is False and shown == [("취소", "취소")]
 
 
+def two_sheets(world, name, when):
+    import openpyxl
+    book = openpyxl.Workbook()
+    book.active.title = "요약"
+    book.create_sheet("실적")
+    for sheet in book:
+        for row in excel(3):
+            sheet.append(row)
+    path = world.folder / name
+    book.save(path)
+    os.utime(path, (when.timestamp(),) * 2)
+    return path
+
+
+@pytest.mark.parametrize("example", ["readable", "locked", "deleted", "broken", "renamed sheet"])
+def test_editing_a_rule_keeps_its_sheet(driver, world, example):
+    path = two_sheets(world, "기록_13.xlsx", at("08:50", 13))
+    rule = world.rule("기록_*.xlsx", name="기록 봇", example=str(path), sheet="실적")
+    release = exclusive_handle(path) if example == "locked" else lambda: None
+    if example == "deleted":
+        path.unlink()
+    elif example == "broken":
+        path.write_bytes(b"broken")
+    elif example == "renamed sheet":
+        world.write(path.name, excel(3), at("08:50", 13))  # its only sheet is "요약"
+    try:
+        driver.app.edit(rule)
+        driver.settle()
+        assert "'실적' 시트" in driver.all_text(), "shown while the part is folded"
+        driver.press(NAMES)
+        assert driver.app.sheet.isVisible() and driver.app.sheet.currentText() == "실적"
+        driver.look("시트 유지")
+        driver.app.minute.setCurrentText("05")
+        driver.click(driver.app.next_buttons[0])
+        assert "점검할 시트" in driver.texts() and "실적" in driver.texts(), "said once more before saving"
+        driver.look("시트 확인")
+        driver.press("저장만 하기")
+    finally:
+        release()
+    [saved] = world.store.rules()
+    assert (saved.sheet, saved.time) == ("실적", "09:05")
+
+
+@pytest.mark.parametrize("choice,sheet", [("요약", "요약"), ("(첫 번째 시트)", "")])
+def test_the_user_can_still_choose_another_sheet(driver, world, choice, sheet):
+    path = two_sheets(world, "기록_13.xlsx", at("08:50", 13))
+    rule = world.rule("기록_*.xlsx", name="기록 봇", example=str(path), sheet="실적")
+    driver.app.edit(rule)
+    driver.settle()
+    driver.press(NAMES)
+    assert [driver.app.sheet.itemText(i) for i in range(driver.app.sheet.count())] == ["(첫 번째 시트)", "요약", "실적"]
+    driver.app.sheet.setCurrentText(choice)
+    driver.app.sheet.activated.emit(driver.app.sheet.currentIndex())
+    driver.settle()
+    driver.click(driver.app.next_buttons[0])
+    assert choice in driver.texts()
+    driver.press("저장만 하기")
+    assert world.store.rules()[0].sheet == sheet
+
+
+def test_another_example_file_keeps_the_sheet(driver, world):
+    rule = world.rule("기록_*.xlsx", name="기록 봇", example=str(world.folder / "기록_12.xlsx"), sheet="실적")
+    driver.app.edit(rule)
+    driver.settle()
+    driver.example(two_sheets(world, "기록_13.xlsx", at("08:50", 13)))
+    driver.click(driver.app.next_buttons[0])
+    driver.press("저장만 하기")
+    assert world.store.rules()[0].sheet == "실적"
+
+
 def test_input_mistakes_are_explained_where_they_are(driver, world):
     path = world.write("결과_20260113.csv", rows(5), at("08:50", 13))
     world.write("결과_20260112.csv", rows(4), at("08:50", 12))

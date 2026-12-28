@@ -132,7 +132,8 @@ def new_draft(path, old=None):
     folder, name = os.path.split(path)
     kind, (pattern, _) = files.kind_of(path), _suggested_name(path)
     if old and old.id is not None:
-        return replace(old, folder=folder, pattern=pattern, example=path, kind=kind, sheet="")
+        return replace(old, folder=folder, pattern=pattern, example=path, kind=kind,
+                       sheet=old.sheet if kind == "excel" else "")
     title = os.path.splitext(pattern)[0].replace("*", " ")
     title = " ".join(title.strip(" _-.").split()) or os.path.basename(folder) or name
     draft = Rule(title, folder, pattern, path, kind)
