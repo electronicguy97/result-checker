@@ -16,6 +16,8 @@ SETTLE_SECONDS = 10
 RETRY_LIMIT = timedelta(minutes=10)
 # The checker runs every 5 minutes; past this gap it counts as stopped and a deadline as missed.
 STALL_AFTER = timedelta(minutes=15)
+# The last moment for what a check left open: it began in time, may take 15 minutes, and the next one waits for its turn.
+LAST_CHANCE = STALL_AFTER + timedelta(minutes=21)
 # Windows stops a check after 15 minutes. After so many seconds second looks open no more files; the next check looks again.
 SECOND_LOOKS_FOR = 5 * 60
 TELL_AFTER = 5 * 60  # seconds that a problem found by a second look may wait for the others before it is notified
@@ -449,7 +451,7 @@ def _settle(store, rule, before, now, clock=Clock, until=math.inf, spent=0):
             if state != NORMAL:
                 store.set_waiting(rule.id, verdict.reason, now)
                 return recorded
-        elif now - deadline > STALL_AFTER:
+        elif now - deadline > (LAST_CHANCE if _left_open(store, deadline, now) else STALL_AFTER):
             if state == NORMAL:
                 verdict.late = True
             else:
@@ -470,13 +472,22 @@ def _settle(store, rule, before, now, clock=Clock, until=math.inf, spent=0):
             recorded.append((rule, state, reason))
 
 
+def _left_open(store, deadline, now):
+    """Whether the last check came soon enough after this deadline. If something is undecided nevertheless, it did not get
+    through with it, and the next check, which may have been skipped meanwhile, has to."""
+    last = store.get("last_check")
+    return bool(last) and deadline <= datetime.fromisoformat(last) <= min(now, deadline + STALL_AFTER)
+
+
 def _passed_early(store, rule, now):
     """The result that passed before its deadline and is due for one more look, or None."""
     last = store.last_result(rule.id, now)
     if last is None or last["state"] != NORMAL or last["checked_at"] >= last["deadline"]:
         return None
     deadline, looked_at = last["deadline"], store.second_look_at(rule.id)
-    if now - deadline > STALL_AFTER or looked_at and looked_at >= deadline:  # later: the clock went back
+    if looked_at and looked_at >= deadline:  # later: the clock went back
+        return None
+    if now - deadline > STALL_AFTER and not _left_open(store, deadline, now):
         return None
     if f"{deadline:%H:%M}" != rule.time or deadline.weekday() not in rule.days:
         return None  # an edit moved this deadline

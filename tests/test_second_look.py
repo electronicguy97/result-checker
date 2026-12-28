@@ -15,7 +15,7 @@ from conftest import DEADLINE, at, exclusive_handle
 from store import Store
 from test_engine import HEAD, TWO_WAYS, daily, excel, rows
 
-NORMAL, PROBLEM = "정상", "문제 있음"
+NORMAL, PROBLEM, UNKNOWN = "정상", "문제 있음", "확인 불가"
 GONE, NOT_SEEN = "마감 때 다시 점검했을 때는 파일이 없었습니다.", "마감 때 다시 점검하지 못했습니다."
 
 
@@ -1180,3 +1180,110 @@ def test_a_rule_edited_during_a_notification_is_left_to_the_next_check(world):
         edited(world, rule, "09:01", check_nonempty=False)
     engine.run_check(world.store, world, notify)
     assert said == ["문제 있음: 나"] and world.store.second_look_at(rule.id) is None
+
+
+# --- a check every five minutes, but not while another one runs ------------------------------------
+
+def every_five_minutes(world, first, notice=0, until="09:30"):
+    """What Task Scheduler does: a check that would begin while another runs is left out, and after 15 minutes a check is
+    stopped. Every notification takes so many seconds. Returns when they began, and how long they took."""
+    slot, runs, sleep, end = at(first), [], world.sleep, None
+
+    def sleeping(seconds):
+        if world.time + timedelta(seconds=seconds) > end:
+            world.time = end
+            raise Stopped
+        sleep(seconds)
+
+    def notify(title, text):
+        world.notices.append((title, text))
+        world.sleep(notice)
+    world.sleep = sleeping
+    while slot < at(until):
+        if world.time <= slot:
+            world.time, end = slot, slot + timedelta(minutes=15)
+            try:
+                engine.run_check(world.store, world, notify)
+            except Stopped:
+                pass
+            runs.append((f"{slot:%H:%M}", (world.time - slot).total_seconds()))
+        slot += timedelta(minutes=5)
+    world.sleep = sleep
+    return runs
+
+
+def each_takes(world, monkeypatch, seconds):
+    """The first look at every rule without a file takes so long."""
+    judge = engine.evaluate
+
+    def slowly(rule, start, *args):
+        if rule.name.startswith("없음") and start < DEADLINE:
+            world.sleep(seconds)
+        return judge(rule, start, *args)
+    monkeypatch.setattr(engine, "evaluate", slowly)
+
+
+def busy_until(world, monkeypatch, when, *paths):
+    read, shared = files.read_bytes, files.open_shared
+
+    def check(path):
+        if str(path) in map(str, paths) and world.time < when:
+            raise files.Busy("다른 프로그램에서 사용 중인 파일입니다.")
+    monkeypatch.setattr(files, "read_bytes", lambda path: (check(path), read(path))[1])
+    monkeypatch.setattr(files, "open_shared", lambda path: (check(path), shared(path))[1])
+
+
+@pytest.mark.parametrize("notice", [1, 8])
+def test_a_second_look_left_open_has_another_chance_after_a_check_that_was_left_out(world, monkeypatch, notice):
+    """The file is replaced between the two looks of the first check. Without the notifications that one would end in time
+    for the check of 09:10, where 0.1.1 found it."""
+    many_missing(world, 35, notice)
+    each_takes(world, monkeypatch, 270 / 35)
+    world.write("비워짐.csv", rows(5), at("08:40"))
+    world.during_wait = lambda: world.write("비워짐.csv", b"", at("08:58"))
+    runs = every_five_minutes(world, "09:05", notice)
+    assert [when for when, _ in runs[:2]] == ["09:05", "09:15"] and runs[0][1] > 300
+    after = world.store.last_result(1)
+    assert after["state"] == PROBLEM and "빈 파일입니다(0바이트)" in after["reason"]
+    assert world.notices[-1][0] == "문제 있음: 비워짐" and told(world) == [1] * 35
+
+
+@pytest.mark.parametrize("why", ["busy", "no time"])
+def test_the_other_chance_is_the_last(world, monkeypatch, why):
+    """What cannot be looked at then does not go on to look like a result that was confirmed."""
+    [rule] = emptied(world, "가")
+    if why == "busy":
+        busy_until(world, monkeypatch, at("10:00"), world.folder / "가.csv")
+    else:
+        monkeypatch.setattr(engine, "SECOND_LOOKS_FOR", -1)
+    assert world.check(at("09:06")) == [] and world.store.second_look_at(rule.id) is None
+    assert world.check(at("09:16")) == []
+    noted = world.store.last_result(rule.id)
+    assert noted["state"] == NORMAL and "마감 때 다시 점검하지 못했습니다." in noted["reason"]
+    assert world.store.second_look_at(rule.id) is not None
+    monkeypatch.undo()
+    assert world.check(at("09:21")) == [] and world.store.last_result(rule.id)["reason"] == noted["reason"]
+
+
+def test_what_was_left_open_is_looked_at_however_late_the_next_check_is(world, monkeypatch):
+    [rule] = emptied(world, "가")
+    busy_until(world, monkeypatch, at("09:08"), world.folder / "가.csv")
+    assert world.check(at("09:06")) == []
+    assert [state for state, _ in world.check(at("14:00"))] == [PROBLEM]
+
+
+def test_a_check_that_comes_too_late_leaves_nothing_open_for_the_next(world):
+    [rule] = emptied(world, "가")
+    before = world.store.last_result(rule.id)
+    for when in ("09:16", "09:21", "14:00"):
+        assert world.check(at(when)) == [] and world.store.last_result(rule.id) == before
+
+
+@pytest.mark.parametrize("again,state", [("09:16", PROBLEM), ("09:35", PROBLEM), ("14:00", UNKNOWN)])
+def test_a_first_verdict_left_open_has_another_chance_too(world, monkeypatch, again, state):
+    rule = world.rule("가.csv", name="가")
+    path = world.write("가.csv", b"", at("08:50"))
+    busy_until(world, monkeypatch, at("09:12"), path)
+    assert world.check(at("09:06")) == [] and world.store.last_result(rule.id) is None
+    [(found, reason)] = world.check(at(again))
+    assert found == state and ("빈 파일입니다" in reason) == (state == PROBLEM)
