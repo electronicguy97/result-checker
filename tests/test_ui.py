@@ -1896,6 +1896,24 @@ def test_colors_and_texts_live_in_one_place():
 
 # --- the silent check and the data file --------------------------------------------------
 
+@pytest.mark.parametrize("size,right", [
+    ("100", True), ("225", True), ("99", False), ("226", False), ("-1", False), ("0", False), ("1000", False), ("큼", False)])
+def test_the_text_size_for_tests_has_the_limits_of_windows(monkeypatch, tmp_path, size, right):
+    import main
+    opened = []
+    monkeypatch.setattr(ui, "run", lambda *args: opened.append((theme.windows_text_size(), args[2])))
+    monkeypatch.setattr(windows, "wake_graphics", lambda: None)
+    monkeypatch.setattr(theme, "windows_text_size", lambda: 0)
+    monkeypatch.setattr(sys, "argv", ["main", "--data-dir", str(tmp_path), "--text-size=" + size])
+    if right:
+        main.main()
+        assert opened == [(int(size), ["--data-dir", str(tmp_path)])], "nothing of it for Task Scheduler"
+    else:
+        with pytest.raises(SystemExit):
+            main.main()
+        assert opened == []
+
+
 def test_the_check_does_not_load_the_window(tmp_path):
     code = ("import sys, main; main.main();"
             "print([m for m in sys.modules if 'PySide' in m or m in ('ui', 'theme', 'widgets', 'shiboken6')])")

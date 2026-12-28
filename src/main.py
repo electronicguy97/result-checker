@@ -18,7 +18,7 @@ def main():
     parser.add_argument("--data-dir")
     parser.add_argument("--task-name", default=windows.TASK_NAME)
     parser.add_argument("--shortcut-dir")  # for tests, instead of the Start menu
-    parser.add_argument("--text-size", type=int)  # for tests, instead of the one of Windows
+    parser.add_argument("--text-size", type=int, choices=range(100, 226), metavar="PERCENT")  # for tests, too
     args = parser.parse_args()
     data_dir = args.data_dir or os.path.join(os.environ["LOCALAPPDATA"], "ResultChecker")
     usual = not args.data_dir and args.task_name == windows.TASK_NAME
