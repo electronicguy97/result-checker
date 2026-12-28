@@ -448,6 +448,28 @@ def test_change_links_go_to_the_right_field(driver, world):
     assert app.focusWidget() is app.body
 
 
+@pytest.mark.parametrize("folder", ["C:\\봇", "C:\\" + "아주 긴 이름의 폴더 " * 9 + "끝"])
+def test_the_link_of_the_file_is_right_after_it(driver, world, folder):
+    driver.example(world.write("매출 보고서를 만드는 봇_1.csv", rows(5), at("08:42", 13)))
+    driver.app.draft = replace(driver.app.draft, folder=folder)
+    driver.app.show_confirm()
+    driver.settle()
+    for size, width in ((100, 720), (100, 960), (100, 1300), (200, 720), (225, 1300)):
+        come_back(driver, size)
+        driver.app.resize(width, 700)
+        driver.settle()
+        [name] = [text for text in driver.visible(driver.Text) if text.text() == driver.app.draft.pattern]
+        [where] = [text for text in driver.visible(driver.Text) if text.text() == folder]
+        link = driver.app.links["파일"]
+        left = {part: part.mapTo(driver.app, QPoint(0, 0)).x() for part in (name, where, link)}
+        beside = left[where] > left[name]
+        last = where if beside else name
+        assert 0 < left[link] - (left[last] + last.sizeHint().width()) <= 16, "no room is left between"
+        if width == 1300 and size == 100:
+            assert beside == (folder == "C:\\봇")
+    driver.look("파일 줄")
+
+
 def test_kind_change_keeps_the_other_answers(driver, world):
     driver.example(world.write("결과_20260113.csv", rows(5), at("08:50", 13)))
     app = driver.app

@@ -1040,7 +1040,8 @@ class App(QWidget):
             return lambda: self.show_setup(field)
         add(W.NAME_ROW, Text(rule.name), W.CHANGE, change("name"))
         add(W.WHEN_ROW, Text(flow.when_text(rule)), W.CHANGE, change("days"))
-        add(W.FILE_ROW, stack(column(), Text(rule.pattern), Text(rule.folder, "small", "sub")), W.CHANGE, change("pattern"))
+        self.file_row(page, on_click(Button(W.CHANGE, "link"), change("pattern")))
+        stack(page, 4)
         if rule.kind == "excel":
             add(W.SHEET, Text(sheet_text(rule.sheet)), W.CHANGE, change("sheet"))
         self.matches = texts()
@@ -1063,6 +1064,20 @@ class App(QWidget):
                 W.LIMITS.format(time=self.store.get("alive_time", "18:00")), "small", "sub"))
         self.ready()
         self.try_now()
+
+    def file_row(self, page, link):
+        """The file, its folder and the link, or the folder under them where it has no room between."""
+        name, near, under = Text(self.draft.pattern), *(Text(self.draft.folder, "small", "sub") for _ in range(2))
+        self.links[W.FILE_ROW] = link
+        link.setAccessibleName(f"{W.FILE_ROW} {W.CHANGE}")
+
+        def arrange(narrow):
+            room = min(self.width() - 2 * EDGE - (0 if narrow else px(LABEL) + 12), px(VALUE))
+            fits = sum(part.sizeHint().width() + 8 for part in (name, near, link)) <= room
+            near.setVisible(fits)
+            under.setVisible(not fits)
+        self.row(page, W.FILE_ROW, beside(line_of(name, near), link), under)
+        self.when_sized.append(arrange)
 
     def show_matches(self):
         """The files that this rule will take for the bot's results."""
