@@ -1770,3 +1770,20 @@ def test_the_data_file_has_the_same_shape_as_before(driver, world):
 def test_combo_shows_its_choice(driver, world):
     driver.example(world.write("결과_1.csv", rows(5), at("08:50", 13)))
     assert all(c.width() >= c.sizeHint().width() for c in driver.visible(Combo))
+
+
+@pytest.mark.parametrize("size", [100, 150, 225])
+def test_the_open_list_of_a_combo_shows_its_texts(driver, world, size):
+    driver.example(two_sheets(world, "결과_1.xlsx", at("08:50", 13)))
+    if NAMES not in driver.app.unfolded:
+        driver.fold(NAMES)
+    come_back(driver, size)
+    combos = driver.visible(Combo)
+    assert len(combos) == 4, "hours, minutes, kind and sheet"
+    for combo in combos:
+        combo.showPopup()
+        driver.settle(0.02)
+        view = combo.view()
+        assert view.viewport().width() >= view.sizeHintForColumn(0) > 0, combo.accessibleName()
+        combo.hidePopup()
+        driver.settle(0.02)

@@ -434,6 +434,11 @@ class Combo(QComboBox):
     def wheelEvent(self, event):
         event.ignore()  # scrolling the page must not change a deadline
 
+    def showPopup(self):
+        view = self.view()
+        view.setMinimumWidth(view.sizeHintForColumn(0) + view.verticalScrollBar().sizeHint().width() + 2 * view.frameWidth() + 8)
+        super().showPopup()
+
     def paintEvent(self, _):
         painter, area = painter_for(self), self.rect()
         rounded(painter, area, 4, "button_hover" if self.underMouse() else "field", "edge", 2 if theme.contrast() else 1)
