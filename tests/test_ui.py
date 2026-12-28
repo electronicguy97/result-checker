@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QAbstractButton, QApplication
 
 import engine
 import files
+import flow
 import theme
 import toast
 import ui
@@ -1893,6 +1894,50 @@ def test_the_data_file_has_the_same_shape_as_before(driver, world):
     before = (SRC.parent / ".work" / "before-qt" / "src" / "store.py")
     if before.exists():
         assert before.read_bytes() == (SRC / "store.py").read_bytes()
+
+
+@pytest.mark.parametrize("size", [100, 125, 150, 175, 200, 225])
+def test_long_names_never_push_the_form_out_of_the_window(driver, world, size):
+    import openpyxl
+    sheet, folder = "지점별야간실적표" * 3 + "이천이십육년도", world.other / ("아주긴폴더이름" * 5)
+    folder.mkdir()
+    book = openpyxl.Workbook()
+    book.active.title = "가"
+    book.create_sheet(sheet)
+    for page in book:
+        page.append(["띄어쓰지않은아주긴열이름" * 12, "이름", "Longcolumnname" * 12])
+        page.append([1, 2, 3])
+    path = folder / ("띄어쓰지않은긴파일이름" * 4 + "_20260113.xlsx")
+    book.save(path)
+    os.utime(path, (at("08:42", 13).timestamp(),) * 2)
+    assert len(sheet) == 31, "the longest that Excel allows"
+    app = driver.app
+    app.unfolded = {NAMES, CONDITIONS, SINCE}
+    app.draft = flow.new_draft(str(path))
+    app.load_example()
+    driver.settle()
+    app.name.setText("띄어쓰지않은긴규칙이름" * 9)
+    app.use_source(str(path))
+    app.source_sheet.choose(sheet)
+    app.sheet.choose(sheet)
+    app.vars["columns"].setChecked(True)
+    come_back(driver, size)
+    driver.look("긴 이름")
+    app.resize(720, 489)
+    driver.settle()
+    app.name.setFocus()
+    for _ in range(40):
+        stop = driver.key(Qt.Key_Tab)
+        inner, left = app.scroll.horizontalScrollBar(), stop.mapTo(app, QPoint(0, 0)).x()
+        assert inner.maximum() == 0 == inner.value() and 0 <= left and left + stop.width() <= app.width(), stop.accessibleName()
+    app.show_lost_sheet(), app.show_mistake(flow.Mistake("틀린답" * 60, "conditions"))
+    app.unread_text.show_text("읽지못한까닭" * 60)
+    driver.look("긴 안내")
+    driver.click(app.next_buttons[0])
+    assert app.page == "confirm" and "통과" in driver.texts()
+    driver.look("긴 이름의 확인")
+    driver.press("저장만 하기")
+    driver.look("긴 이름의 목록")
 
 
 def test_combo_shows_its_choice(driver, world):

@@ -434,14 +434,18 @@ class Combo(QComboBox):
         self.show_items(items, value)
         self.setAccessibleName(name)
         self.setMaxVisibleItems(10)
-        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         ready(self)
 
-    def sizeHint(self):
+    def _size(self, most):
         widest = max((width_of(self.itemText(i), "body") for i in range(self.count())), default=0)
-        return QSize(min(widest, px(300)) + 42, control_high())
+        return QSize(min(widest, px(most)) + 42, control_high())
 
-    minimumSizeHint = sizeHint
+    def sizeHint(self):
+        return self._size(300)
+
+    def minimumSizeHint(self):
+        return self._size(60)  # a long name gives way to the window; the open list shows all of it
 
     def show_items(self, items, value):
         self.clear()

@@ -165,7 +165,9 @@ class Driver:
 
     def cut_off(self):
         from widgets import width_of
-        wrong = []
+        wrong, form = [], self.app.scroll
+        if form.isVisible() and form.widget().width() > form.viewport().width():
+            wrong.append(("the form", form.widget().width(), form.viewport().width()))
         for w in self.visible():
             if isinstance(w, self.Text):
                 bad = w.height() < w.heightForWidth(w.width()) or any(
