@@ -1250,6 +1250,29 @@ def test_the_names_of_the_file_before_do_not_get_into_the_rule(driver, world, mo
     assert (saved.name, saved.pattern, saved.kind, saved.opaque) == ("봇", "매출.csv", "csv", False)
 
 
+@pytest.mark.parametrize("looked_at", [True, False])
+def test_a_reading_that_fails_again_and_again(driver, world, monkeypatch, looked_at):
+    """The user can go on without it, but not to a table whose content is not looked at."""
+    path = world.write("보고서.xlsx", excel(5), at("08:50", 13))
+    driver.app.edit(world.rule("보고서.xlsx", example=str(path)) if looked_at else word_rule(world))
+    driver.settle()
+    monkeypatch.setattr(files, "read_bytes", lambda path: 1 / 0)
+
+    def failing(work):
+        work()
+        while driver.pending:
+            driver.qt.processEvents()
+        driver.qt.processEvents()
+        assert isinstance(driver.errors.pop()[1], ZeroDivisionError) and driver.app.page == "setup"
+    failing(lambda: choose_kind(driver, "CSV" if looked_at else "엑셀", settle=False))
+    if looked_at:
+        driver.app.leave_setup()
+        assert driver.app.page == "confirm" and not driver.app.draft.opaque
+    else:
+        failing(driver.app.leave_setup)
+        failing(driver.app.leave_setup)
+
+
 def test_another_file_that_fails_to_be_read_does_not_hold_the_page(driver, world, monkeypatch):
     driver.app.edit(word_rule(world))
     driver.settle()

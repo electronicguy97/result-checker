@@ -493,6 +493,8 @@ class App(QWidget):
         def failed():
             if page == "setup" and not same_file:  # what is shown belongs to the file before
                 then({**NOTHING_READ, "error": W.NOT_READ})
+            elif self.reading is reading:
+                self.reading = None  # "next" goes on without it, unless the content would not be looked at
         self.in_background(work, then, failed)
 
     # --- step frame ---------------------------------------------------------------------
