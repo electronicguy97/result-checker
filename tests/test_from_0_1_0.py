@@ -126,8 +126,7 @@ def test_old_results_are_not_judged_again(old, data, world):
 
 def test_the_old_version_opens_what_this_one_wrote(old, data, world):
     world.write("일찍_1.csv", b"", at("08:55"))
-    [first, *_] = python(CHECK, NEW, data, at("09:01"))
-    assert first[:2] == ["일찍", "문제 있음"]
+    assert ["일찍", "문제 있음"] in [line[:2] for line in python(CHECK, NEW, data, at("09:01"))]
     store = Store(str(data))
     assert store.get("second_look_1") == store.get("second_look_2") == at("09:00").isoformat()
     columns = [[tuple(c)[1:3] for c in store.db.execute(f"PRAGMA table_info({table})")]

@@ -15,6 +15,8 @@ SETTLE_SECONDS = 10
 RETRY_LIMIT = timedelta(minutes=10)
 # The checker runs every 5 minutes; past this gap it counts as stopped and a deadline as missed.
 STALL_AFTER = timedelta(minutes=15)
+# Windows stops a check after 15 minutes. From here on it starts no more second looks; the next check goes on with them.
+SECOND_LOOKS_UNTIL = timedelta(minutes=5)
 # A file this soon after a deadline is that deadline's late result, not an early one for the next.
 LATE_RESULT = timedelta(hours=3)
 DAY_NAMES = "월화수목금토일"
@@ -353,8 +355,15 @@ def run_check(store, clock=Clock, notify=None, scheduled=False):
 
     recorded = []
     current = {rule.id: rule for rule in store.rules()}
-    for rule, before in due.values():
+    # First verdicts go first: a second look has a verdict already.
+    for rule, before in sorted(due.values(), key=lambda item: _passed_early(store, item[0], now) is not None):
         if current.get(rule.id) != rule:  # deleted or edited during the wait
+            continue
+        early = _passed_early(store, rule, now)
+        if early and clock.now() - now > SECOND_LOOKS_UNTIL:
+            if clock.now() - early["deadline"] >= RETRY_LIMIT:
+                store.second_look(early, now, NORMAL, f"{early['reason']}. 마감 때 다시 점검하지 못했습니다."
+                                                      " 점검할 파일이 많아 시간이 모자랐습니다.")
             continue
         recorded += _settle(store, rule, before, now)
     store.set("last_check", now.isoformat())

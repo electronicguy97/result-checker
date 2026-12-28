@@ -743,3 +743,72 @@ def test_the_mark_is_kept_in_the_settings(world):
     db = sqlite3.connect(world.folder.parent / "data" / "data.db")
     assert ("second_look_1", DEADLINE.isoformat()) in db.execute("SELECT * FROM settings").fetchall()
     db.close()
+
+
+# --- many files at one deadline ------------------------------------------------------
+
+def slow(world, monkeypatch, minutes):
+    """Every file takes so long to read. Returns the names in the order in which they are read."""
+    read, names = files.read_bytes, []
+
+    def read_slowly(path):
+        names.append(os.path.basename(path))
+        world.time += timedelta(minutes=minutes)
+        return read(path)
+    monkeypatch.setattr(files, "read_bytes", read_slowly)
+    return names
+
+
+def emptied(world, *names):
+    """Rules whose results passed early and are empty by now."""
+    rules = [world.rule(f"{name}.csv", name=name) for name in names]
+    for name in names:
+        world.write(f"{name}.csv", rows(5, name), at("08:40"))
+    assert len(world.check(at("08:45"))) == len(names)
+    for name in names:
+        world.write(f"{name}.csv", b"", at("08:55"))
+    return rules
+
+
+def states(world, rules):
+    return [world.store.last_result(rule.id, DEADLINE)["state"] for rule in rules]
+
+
+def test_first_verdicts_come_before_second_looks(world, monkeypatch):
+    emptied(world, "가")
+    world.rule("나.csv", name="나")
+    world.write("나.csv", b"", at("08:58"))
+    names = slow(world, monkeypatch, 0)
+    assert [state for state, _ in world.check(at("09:01"))] == [PROBLEM, PROBLEM]
+    assert names == ["나.csv", "가.csv"] and [title for title, _ in world.notices] == ["문제 있음: 나 외 1건"]
+
+
+def test_second_looks_that_take_too_long_go_on_at_the_next_check(world, monkeypatch):
+    rules = emptied(world, "가", "나", "다")
+    names = slow(world, monkeypatch, 3)
+    assert len(world.check(at("09:01"))) == 2 and names == ["가.csv", "나.csv"]
+    assert states(world, rules) == [PROBLEM, PROBLEM, NORMAL] and len(world.notices) == 1
+    before = world.store.last_result(rules[2].id)
+    assert "다시 점검" not in before["reason"]
+    assert len(world.check(at("09:08"))) == 1 and names[2:] == ["다.csv"]
+    assert states(world, rules) == [PROBLEM] * 3 and len(world.notices) == 2
+
+
+def test_a_second_look_that_never_had_its_turn_is_noted(world, monkeypatch):
+    rules = emptied(world, "가", "나")
+    known = world.store.known(rules[1].id)
+    before = world.store.last_result(rules[1].id)
+    slow(world, monkeypatch, 6)
+    assert len(world.check(at("09:05"))) == 1
+    after = world.store.last_result(rules[1].id)
+    assert after == {**before, "reason": f"{before['reason']}. {NOT_SEEN} 점검할 파일이 많아 시간이 모자랐습니다."}
+    assert world.store.known(rules[1].id) == known
+    assert world.check(at("09:14")) == [] and states(world, rules) == [PROBLEM, NORMAL]
+
+
+def test_first_verdicts_have_no_time_limit(world, monkeypatch):
+    for name in "가나다":
+        world.rule(f"{name}.csv", name=name)
+        world.write(f"{name}.csv", b"", at("08:58"))
+    slow(world, monkeypatch, 4)
+    assert [state for state, _ in world.check(at("09:01"))] == [PROBLEM] * 3 and len(world.notices) == 1
