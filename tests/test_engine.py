@@ -837,13 +837,21 @@ def test_real_slow_writer_is_seen_while_the_file_is_still_open(tmp_path):
         bot.wait()
 
 
-@pytest.mark.parametrize("data,header,count", [
-    ('A,B;C;D\nfoo,"x;"""\n'.encode(), ["A", "B;C;D"], 1),  # more semicolons than commas in the first line
-    ('가,나\t다\t라\n1,"x\t"""\n'.encode(), ["가", "나\t다\t라"], 1),
-])
-def test_a_readable_csv_is_not_called_damaged(data, header, count):
-    content = files.parse(data, "csv")
-    assert (content.header, content.rows) == (header, count)
+TWO_WAYS = {  # an open quote for the delimiter that the first line suggests, but every line divides evenly by another one
+    "semicolons in the header": 'A,B;C;D\nfoo,"x;"""\n',
+    "tabs in the header": '가,나\t다\t라\n1,"x\t"""\n',
+    "one row of a tsv": '팀,담당\t작업(등록;수정;삭제)\r\n운영,김\t"실패\n재실행, ""SELECT 1;"""\r\n',
+    "an inch sign and a cut": '상품,메모;상태\nA,27";완료\nB,"추가 발주;대기',
+    "an inch sign and a cut row": '품목;코드,비고\n사과;10"형,"설명 시작',
+    "a whole file with an inch sign": 'a,b;c\n10"형,"20;30\n',
+}
+
+
+@pytest.mark.parametrize("text", TWO_WAYS.values(), ids=TWO_WAYS)
+def test_a_csv_that_divides_in_two_ways_is_neither_damaged_nor_counted(text):
+    with pytest.raises(files.Unreadable) as error:
+        files.parse(text.encode(), "csv")
+    assert not isinstance(error.value, files.Broken)
 
 
 @pytest.mark.parametrize("data", [

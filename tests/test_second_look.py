@@ -13,7 +13,7 @@ import files
 import flow
 from conftest import DEADLINE, at, exclusive_handle
 from store import Store
-from test_engine import HEAD, daily, excel, rows
+from test_engine import HEAD, TWO_WAYS, daily, excel, rows
 
 NORMAL, PROBLEM = "정상", "문제 있음"
 GONE, NOT_SEEN = "마감 때 다시 점검했을 때는 파일이 없었습니다.", "마감 때 다시 점검하지 못했습니다."
@@ -429,6 +429,57 @@ def test_a_text_that_only_looks_cut_off_is_no_damage(world):
     world.write("결과.csv", "h\n채元".encode("cp949"), at("08:58"))
     stays(world, "09:01", "09:06")
     stays(world, "09:11", said=f"{NOT_SEEN} 결과.csv: 글자를 읽을 수 없습니다.")
+
+
+NOT_COUNTED = "CSV 파일을 읽을 수 없습니다. 칸을 나누는 기호가 분명하지 않습니다."
+
+
+@pytest.mark.parametrize("name", ["결과.csv", "결과.tsv"])
+@pytest.mark.parametrize("text", TWO_WAYS.values(), ids=TWO_WAYS)
+def test_a_csv_that_divides_in_two_ways_keeps_the_early_result(world, name, text):
+    passed(world, name, kind="csv")
+    before = row(world), world.store.known(1)
+    world.write(name, text.encode(), at("08:58"))
+    stays(world, "09:01", "09:06")
+    assert (row(world), world.store.known(1)) == before
+    stays(world, "09:11", said=f"{NOT_SEEN} {name}: {NOT_COUNTED}")
+    after = row(world)
+    assert [after[k] for k in ("sha", "file", "row_count")] == [before[0][k] for k in ("sha", "file", "row_count")]
+    assert world.store.known(1) == before[1]
+
+
+@pytest.mark.parametrize("min_rows", [0, 2])
+@pytest.mark.parametrize("text", TWO_WAYS.values(), ids=TWO_WAYS)
+def test_a_csv_that_divides_in_two_ways_gets_no_first_verdict(world, text, min_rows):
+    world.rule("*.csv", min_rows=min_rows)
+    world.write("결과.csv", text.encode(), at("08:56"))
+    [(state, reason)] = world.check(at("09:01"))
+    assert state == "확인 불가" and NOT_COUNTED in reason
+
+
+def test_a_loose_csv_that_was_cut_keeps_the_early_result(world):
+    cut = TWO_WAYS["an inch sign and a cut"]
+    passed(world, content=cut + ' 중,다음주 입고"\n', min_rows=2)
+    before = row(world)
+    assert before["row_count"] == 2
+    world.write("결과.csv", cut.encode(), at("08:58"))
+    stays(world, "09:01", "09:06", "09:11", said=NOT_COUNTED)
+    assert row(world)["sha"] == before["sha"]
+
+
+@pytest.mark.parametrize("early", [True, False])
+def test_the_rows_of_a_source_that_divides_in_two_ways_are_not_compared(world, early):
+    source = world.write("원본.tsv", "h\n1\n", at("08:35"), world.other)
+    if early:
+        passed(world, content="h\n1\n2\n", source=str(source))
+    else:
+        world.rule("*.csv", source=str(source))
+    world.write("원본.tsv", TWO_WAYS["one row of a tsv"].encode(), at("08:56"), world.other)
+    world.write("결과.csv", "h\nx\n", at("08:57"))
+    if early:
+        return stays(world, "09:01", "09:11", said="원본 파일을 확인하지 못했습니다.")
+    [(state, reason)] = world.check(at("09:01"))
+    assert state == "확인 불가" and "원본 파일을 확인하지 못했습니다." in reason
 
 
 def test_a_password_is_no_damage(world):

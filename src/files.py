@@ -224,7 +224,8 @@ def _csv_rows(text):
                 except csv.Error:
                     continue
                 if len(widths := {len(row) for row in rows if row}) == 1 and widths.pop() > 1:
-                    return rows  # the first line only looked as if it were divided in another way
+                    # Either of the two, so neither damaged nor fine. The rows of a guess are never counted.
+                    raise Unreadable("CSV 파일을 읽을 수 없습니다. 칸을 나누는 기호가 분명하지 않습니다.") from None
             raise Broken("CSV 파일이 손상됐습니다. 닫히지 않은 따옴표가 있습니다.") from None
     # Loosely quoted but complete files are common; accept them.
     return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
