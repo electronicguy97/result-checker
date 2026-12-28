@@ -32,6 +32,7 @@ MAX_TEXT = 8 * 1024 * 1024  # of one of them in the file. Until it ends its part
 MAX_PART = 64 * 1024 * 1024  # of a workbook's styles and the like, which take some 25 times their size in memory
 PIECE = 65536  # bytes to unpack at once
 EXCEL_CELL_LIMIT = 32767
+LONG = 32  # letters of a cell. In the file a cell that shows a text takes some twenty bytes, however long the text is.
 CSV_EXT = {".csv", ".tsv"}
 EXCEL_EXT = {".xlsx", ".xlsm"}
 OPAQUE_EXT = {
@@ -208,18 +209,26 @@ def _cell_is_full(text):
 
 def _table(rows):
     content = Content(rows=0)
-    texts = []
+    # Any number of cells may show the same text of a workbook. A long one is looked at once and kept once.
+    texts, long, blank = [], {}, {}
     for row in rows:
         cells = ["" if v is None else str(v) for v in row]
-        if all(is_blank(c) for c in cells):
+        for c in cells:
+            if len(c) >= LONG and c not in blank:
+                blank[c] = is_blank(c)
+        if all(blank[c] if len(c) >= LONG else is_blank(c) for c in cells):
             continue
-        content.cut_cell = content.cut_cell or any(_cell_is_full(c) for c in cells)
-        texts.append("\n".join(cells))
+        for c in cells:
+            if len(c) >= LONG and c not in long:
+                long[c] = None
+                content.cut_cell = content.cut_cell or _cell_is_full(c)
+        texts.append("\n".join(c for c in cells if len(c) < LONG))
         if content.header:
             content.rows += 1
         else:
-            content.header = [norm(c.strip()) for c in cells]
-    content.text = "\n".join(texts)
+            names = {c: norm(c.strip()) for c in dict.fromkeys(cells)}
+            content.header = [names[c] for c in cells]
+    content.text = "\n".join([*texts, *long])
     return content
 
 

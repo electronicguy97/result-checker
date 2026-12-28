@@ -217,6 +217,39 @@ def test_the_longest_text_that_fits_in_a_cell_is_read():
     assert files.parse(with_texts(b"<si><t>a</t></si><si>" + runs.encode() + b"</si>"), "excel").cut_cell
 
 
+def test_a_text_that_many_cells_show_is_held_once():
+    """A cell names a shared text in some twenty bytes, however long the text is."""
+    cells, long, blank = 3000, "가" * 32_766 + "끝", " " * 32_767
+    names = "".join(f'<row><c t="s"><v>{i % 3}</v></c><c t="s"><v>3</v></c></row>' for i in range(cells))
+    with zipfile.ZipFile(io.BytesIO(with_texts("".join(f"<si><t xml:space='preserve'>{text}</t></si>" for text in (
+            "머리", long, blank, "짧음")).encode()))) as z:
+        parts = {name: z.read(name) for name in z.namelist()}
+    parts["xl/worksheets/sheet1.xml"] = f'<worksheet xmlns="{MAIN}"><sheetData>{names}</sheetData></worksheet>'.encode()
+    data, found = packed(parts), []
+    assert memory_for(lambda: found.append(files.parse(data, "excel"))) < 20 * MB, "each time it was 64 KB"
+    assert found[0].rows == cells - 1 and found[0].cut_cell and found[0].header == ["머리", "짧음"]
+    assert all(text in found[0].text for text in ("머리", "가끝", "짧음"))
+
+
+def as_one_text(rows):
+    """What files._table made of the rows in 0.1.1."""
+    kept = [["" if v is None else str(v) for v in row] for row in rows]
+    kept = [cells for cells in kept if not all(map(files.is_blank, cells))]
+    return ("\n".join("\n".join(cells) for cells in kept), len(kept) - 1, [files.norm(c.strip()) for c in kept[0]],
+            any(files._cell_is_full(c) for cells in kept for c in cells))
+
+
+def test_a_table_is_what_it_was():
+    long, full = "이름이 아주 길어 여러 칸에 되풀이되는 거래처 " * 3, "나" * files.EXCEL_CELL_LIMIT
+    for rows_ in ([[long, " 짧음 "], [long, None, 3], [None, "\u200b" * 99], [long, "끝", 2.5]],
+                  [["머리"], [full], [full], ["\u200b" * files.EXCEL_CELL_LIMIT]], [["머리"], [" " * files.EXCEL_CELL_LIMIT]],
+                  [["\U0001f600" * (files.EXCEL_CELL_LIMIT // 2) + "a"], [1]]):
+        text, rows_count, header, cut = as_one_text(rows_)
+        table = files._table(iter(rows_))
+        assert (table.rows, table.header, table.cut_cell) == (rows_count, header, cut)
+        assert set(table.text.split("\n")) - {""} == set(text.split("\n")) - {""}, "every word is found as before"
+
+
 @pytest.mark.parametrize("read", READERS.values(), ids=READERS)
 @pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
 def test_other_kinds_of_packing_are_not_unpacked(read, method):
