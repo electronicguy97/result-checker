@@ -685,6 +685,8 @@ class App(QWidget):
 
         self.source = rule.source
         self.source_sheet = Combo([FIRST_SHEET], FIRST_SHEET, W.SOURCE_SHEET)
+        self.lost_sheet = ""  # chosen, but not in the source file any more
+        self.source_sheet.currentTextChanged.connect(lambda _: self.show_lost_sheet())
         self.min_rows = QLineEdit(str(rule.min_rows or info["rows"] or 1))
         self.min_rows.setFixedWidth(90)
         self.min_rows.setAccessibleName(W.MIN_ROWS_NAME)
@@ -810,16 +812,20 @@ class App(QWidget):
         self.source = path
         self.vars["source"].setChecked(True)
         self.errors["source"].show_text("")
-        self.show_source()
+        self.show_source(self._sheet(self.source_sheet))
 
     def show_source(self, sheet=""):
         self.source_label.show_text(self.source)
         self.source_sheet.clear()
         self.source_sheet.addItem(FIRST_SHEET)
         self.source_sheet.hide()
+        self.lost_sheet = ""
         if files.kind_of(self.source) == "excel":
             try:
                 names = files.sheet_names(files.read_bytes(self.source)[0])
+                if sheet and sheet not in names:  # still the answer, until the user gives another one
+                    names.append(sheet)
+                    self.lost_sheet = sheet
             except (files.Busy, files.Unreadable) as e:
                 self.source_label.setText(f"{self.source} ({e})")
                 names = [sheet] if sheet else []  # keep the answer although the file cannot be read now
@@ -827,6 +833,14 @@ class App(QWidget):
             self.source_sheet.setCurrentText(sheet or FIRST_SHEET)
             self.source_sheet.updateGeometry()
             self.source_sheet.show()
+            self.show_lost_sheet()
+
+    def show_lost_sheet(self):
+        """Say that the source has no such sheet, for as long as it is the chosen one."""
+        if self.lost_sheet:
+            lost = self.source_sheet.currentText() == self.lost_sheet
+            self.source_label.setText(
+                f"{self.source} ({W.MISSING_SHEET.format(name=self.lost_sheet)})" if lost else self.source)
 
     # Each keep_... stores the answers of one part in the draft, or raises Mistake.
 

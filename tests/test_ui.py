@@ -699,6 +699,71 @@ def test_another_example_file_keeps_the_sheet(driver, world):
     assert world.store.rules()[0].sheet == "실적"
 
 
+def source_rule(world, name="원본.xlsx"):
+    """A rule that compares with the second sheet of a workbook."""
+    source = two_sheets(world, name, at("08:00", 13))
+    os.replace(source, world.other / name)
+    example = world.write("결과_20260113.csv", rows(5), at("08:50", 13))
+    return world.rule("결과_*.csv", name="비교 봇", example=str(example), source=str(world.other / name), source_sheet="실적")
+
+
+@pytest.mark.parametrize("source", ["readable", "renamed sheet", "locked", "deleted"])
+def test_editing_a_rule_keeps_the_sheet_of_its_source(driver, world, source):
+    rule = source_rule(world)
+    path, release = world.other / "원본.xlsx", lambda: None
+    if source == "renamed sheet":
+        world.write(path.name, excel(3), at("08:00", 13), world.other)  # its only sheet is "요약"
+    elif source == "locked":
+        release = exclusive_handle(path)
+    elif source == "deleted":
+        path.unlink()
+    try:
+        driver.app.edit(rule)
+        driver.settle()
+        driver.press(CONDITIONS)
+        assert driver.app.source_sheet.currentText() == "실적"
+        assert ("'실적' 시트가 없습니다." in driver.app.source_label.text()) == (source == "renamed sheet")
+        driver.look("원본 시트")
+        driver.app.minute.setCurrentText("05")
+        driver.click(driver.app.next_buttons[0])
+        assert ("원본 파일에 '실적' 시트가 없습니다." in driver.all_text()) == (source == "renamed sheet")
+        driver.press("저장만 하기")
+    finally:
+        release()
+    [saved] = world.store.rules()
+    assert (saved.source_sheet, saved.source, saved.time) == ("실적", rule.source, "09:05")
+
+
+@pytest.mark.parametrize("choice,sheet", [("요약", "요약"), ("(첫 번째 시트)", "")])
+def test_the_user_can_choose_another_sheet_of_the_source(driver, world, choice, sheet):
+    rule = source_rule(world)
+    world.write("원본.xlsx", excel(3), at("08:00", 13), world.other)
+    driver.app.edit(rule)
+    driver.settle()
+    driver.press(CONDITIONS)
+    combo = driver.app.source_sheet
+    combo.setCurrentText(choice)
+    driver.settle()
+    assert "시트가 없습니다" not in driver.app.source_label.text(), "that was about the other choice"
+    driver.click(driver.app.next_buttons[0])
+    driver.press("저장만 하기")
+    assert world.store.rules()[0].source_sheet == sheet
+
+
+def test_another_source_file_keeps_the_sheet(driver, world):
+    rule = source_rule(world)
+    new = two_sheets(world, "원본 2.xlsx", at("08:00", 13))
+    driver.app.edit(rule)
+    driver.settle()
+    driver.press(CONDITIONS)
+    driver.app.use_source(str(new))
+    driver.settle()
+    driver.click(driver.app.next_buttons[0])
+    driver.press("저장만 하기")
+    [saved] = world.store.rules()
+    assert (saved.source, saved.source_sheet) == (str(new), "실적")
+
+
 def test_input_mistakes_are_explained_where_they_are(driver, world):
     path = world.write("결과_20260113.csv", rows(5), at("08:50", 13))
     world.write("결과_20260112.csv", rows(4), at("08:50", 12))
