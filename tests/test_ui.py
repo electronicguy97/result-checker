@@ -165,7 +165,7 @@ def test_the_window_works_without_the_system_folder(world, monkeypatch):
                 driver.qt.processEvents()
                 time.sleep(0.01)
             assert "시스템 폴더 없음" in str(driver.errors.pop()[1])
-            driver.settle(0.3)
+            driver.watched()
             assert shown in driver.all_text() and not driver.app.auto.switching
         world.write("매출_1.csv", b"", at("08:50"))
         assert [state for state, _ in world.check(at("09:01"))] == ["문제 있음"]
@@ -222,19 +222,19 @@ def test_the_list_says_when_notifications_are_switched_off(driver, world, tmp_pa
     world.rule("a_*.csv")
     driver.tasks["시험용"] = []
     driver.show_list()
-    driver.settle(0.4)
+    driver.watched()
     assert asked == [] and NOTICES_OFF not in driver.texts(), "a program without a sender of its own does not know"
     driver.app.auto.shortcut = toast.Shortcut(str(tmp_path), "ResultChecker.Test")
-    driver.settle(0.4)
+    driver.watched()
     assert set(asked) == {"ResultChecker.Test"} and driver.texts().count(NOTICES_OFF) == 1
     driver.look("알림 꺼짐")
     off[0] = False
-    driver.settle(0.4)
+    driver.watched()
     assert NOTICES_OFF not in driver.texts(), "switched on again"
     off[0] = True
-    driver.settle(0.4)
+    driver.watched()
     driver.press("자동 점검 켜짐")
-    driver.settle(0.4)
+    driver.watched()
     assert NOTICES_OFF not in driver.texts(), "without automatic checking there are none to miss"
 
 
@@ -262,16 +262,16 @@ def test_switching_outside_the_window_is_noticed(driver, world):
     driver.example(world.write("매출_1.csv", rows(5), at("08:42", 13)))
     driver.press("계속 진행")
     driver.tasks["시험용"] = []
-    driver.settle(0.5)
+    driver.watched()
     assert "자동 점검이 켜져 있습니다." in driver.all_text() and "자동 점검을 켜시겠습니까?" not in driver.texts()
     driver.press("저장")
     assert "자동 점검 켜짐" in driver.texts()
     driver.tasks.clear()
-    driver.settle(0.5)
+    driver.watched()
     assert "자동 점검 꺼짐" in driver.texts()
     world.store.set("last_check", at("09:00", 12).isoformat())  # long ago, before it was switched off
     driver.tasks["시험용"] = []
-    driver.settle(0.5)
+    driver.watched()
     assert "자동 점검 켜짐" in driver.texts() and "자동 점검 중단됨" not in driver.texts()
 
 
@@ -337,7 +337,7 @@ def test_a_new_rule_takes_only_the_deadline_along_to_another_file(driver, world,
     driver.example(first)
     driver.fold(CONDITIONS)
     if way == "while it is read":
-        go, read = threading.Event(), files.read_bytes
+        go, read = driver.hold(), files.read_bytes
         monkeypatch.setattr(files, "read_bytes", lambda path: go.wait(10) and read(path))
         driver.app.use_example(str(second))
         driver.app.vars["columns"].setChecked(True)
@@ -505,7 +505,7 @@ def test_list_states_stalled_band_edit_and_false_alarm(driver, world):
     driver.tasks["시험용"] = []
     world.check(at("09:01"))
     world.time = at("09:05")
-    driver.settle(0.5)
+    driver.watched()
     driver.show_list()
     assert [row.word for row in driver.rows()] == ["문제 있음", "확인 불가", "정상"]
     assert "확인 필요 2건" in driver.texts() and "정상 1건" in driver.texts() and "마지막 점검 오늘 09:01" in driver.texts()
@@ -599,7 +599,7 @@ def test_a_problem_before_the_deadline_stands_out(driver, world):
     driver.tasks["시험용"] = []
     world.check(at("08:40"))
     world.time = at("08:41")
-    driver.settle(0.3)
+    driver.watched()
     driver.show_list()
     assert "마감 전 문제 1건" in driver.texts() and "정상 1건, 대기 중 1건" in driver.texts()
     assert driver.under() == ("빈 파일 봇", "마감 전, 문제 발견") and driver.app.listing.pane.name.mark == "unknown"
@@ -619,7 +619,7 @@ def test_a_file_of_another_kind_stands_out(driver, world):
     driver.tasks["시험용"] = []
     world.check(at("08:40"))
     world.time = at("08:41")
-    driver.settle(0.3)
+    driver.watched()
     driver.show_list()
     first, second = driver.rows()
     assert (first.name, first.word, first.ink, first.picture) == ("매출 봇", "정상, 파일 이름 확인", "unknown", "state-unknown")
@@ -646,7 +646,7 @@ def test_a_failure_found_by_hand_can_be_seen_and_marked(driver, world):
     rule = failed_then_passed(world)
     world.check, world.time = check, at("09:01")
     driver.tasks["시험용"] = []
-    driver.settle(0.3)
+    driver.watched()
     driver.show_list()
     driver.press("지금 점검")
     assert "확인 필요 1건" in driver.texts() and "모두 정상" not in driver.texts() and driver.under()[1] == "문제 있음"
@@ -663,7 +663,7 @@ def test_checking_again_after_the_deadline(driver, world):
         driver.tasks["시험용"] = []
         world.check(at("09:01"))
         world.time = at("09:02")
-        driver.settle(0.3)
+        driver.watched()
         driver.show_list()
         [row] = driver.rows()
         assert (row.word, row.due, row.picture) == ("다시 점검 중", "내일 09:00", "state-waiting")
@@ -721,14 +721,14 @@ def test_the_settings_follow_the_notifications_of_windows(driver, world, tmp_pat
     driver.tasks["시험용"] = []
     driver.app.auto.shortcut = toast.Shortcut(str(tmp_path), "ResultChecker.Test")
     driver.press("설정")
-    driver.settle(0.4)
+    driver.watched()
     assert NOTICES_OFF in driver.texts()
     driver.look("설정, 알림 꺼짐")
     off[0] = False
-    driver.settle(0.4)
+    driver.watched()
     assert NOTICES_OFF not in driver.texts() and "알림 설정 열기" in driver.texts(), "the way there stays"
     off[0] = True
-    driver.settle(0.4)
+    driver.watched()
     driver.press("자동 점검 켜짐")
     assert NOTICES_OFF not in driver.texts(), "without automatic checking nobody asks Windows"
 
@@ -823,9 +823,8 @@ def test_question_can_be_answered_with_this_deadline(driver, world):
 class Saving:
     """Saving that waits until the test lets it go on."""
 
-    def __init__(self, monkeypatch, error=None):
-        import flow
-        self.go, self.calls, save = threading.Event(), [], flow.save
+    def __init__(self, driver, monkeypatch, error=None):
+        self.go, self.calls, save = driver.hold(), [], flow.save
 
         def slow(*args):
             self.calls.append(args)
@@ -864,7 +863,7 @@ def already_out(driver, world):
 @pytest.mark.parametrize("outside", [False, True])
 def test_a_rule_is_saved_once_and_as_chosen(driver, world, monkeypatch, choice, skipped, outside):
     already_out(driver, world)
-    saving = Saving(monkeypatch)
+    saving = Saving(driver, monkeypatch)
     app = driver.app
     driver.press(choice)
     chosen = [radio.isChecked() for radio in app.starts]
@@ -874,8 +873,8 @@ def test_a_rule_is_saved_once_and_as_chosen(driver, world, monkeypatch, choice, 
     app.save(False), app.save(True)  # whatever else could ask for it
     if outside:
         driver.tasks["시험용"] = []
-        pump(driver, 0.5)
-        assert "자동 점검이 켜져 있습니다. 저장하면 이 규칙도 점검합니다." in driver.texts(), "the buttons were made anew"
+        driver.wait(lambda: "자동 점검이 켜져 있습니다. 저장하면 이 규칙도 점검합니다." in driver.texts())
+        assert app.next_buttons[0] is not button, "the buttons were made anew"
     assert may_be_pressed(driver) == {False}
     for radio in app.starts:
         QTest.mouseClick(radio, Qt.LeftButton)
@@ -891,7 +890,7 @@ def test_a_rule_is_saved_once_and_as_chosen(driver, world, monkeypatch, choice, 
 
 def test_a_failure_to_save_leaves_everything_as_it_was(driver, world, monkeypatch):
     already_out(driver, world)
-    saving = Saving(monkeypatch, OSError("디스크가 가득 찼습니다"))
+    saving = Saving(driver, monkeypatch, OSError("디스크가 가득 찼습니다"))
     app = driver.app
     driver.press("이번 마감(")
     app.next_buttons[0].setFocus()
@@ -899,9 +898,7 @@ def test_a_failure_to_save_leaves_everything_as_it_was(driver, world, monkeypatc
     QTest.keyClick(app.next_buttons[0], Qt.Key_Space)
     assert may_be_pressed(driver) == {False}
     saving.go.set()
-    until = time.monotonic() + 10
-    while not driver.errors and time.monotonic() < until:
-        pump(driver, 0.01)
+    driver.wait(lambda: driver.errors)
     assert "가득 찼습니다" in str(driver.errors.pop()[1])
     driver.settle()
     assert app.page == "confirm" and world.store.rules() == [] and may_be_pressed(driver) == {True}
@@ -909,14 +906,25 @@ def test_a_failure_to_save_leaves_everything_as_it_was(driver, world, monkeypatc
     monkeypatch.undo()
 
 
+def test_a_test_that_stops_in_between_leaves_nothing_to_the_next(world, monkeypatch):
+    """What waits for a test must not fail ten seconds later, in another one."""
+    driver = Driver(world, monkeypatch.setattr)
+    already_out(driver, world)
+    saving, before = Saving(driver, monkeypatch), threading.active_count()
+    QTest.mouseClick(driver.app.next_buttons[0], Qt.LeftButton)
+    driver.wait(lambda: saving.calls)
+    driver.close()  # as the fixture does, whatever happened
+    assert driver.pending == 0 and driver.errors == [] and threading.active_count() <= before and len(world.store.rules()) == 1
+
+
 def test_the_page_before_saving_says_that_it_is_trying(driver, world, monkeypatch):
-    go, trying = threading.Event(), engine.test_example
+    go, trying = driver.hold(), engine.test_example
     monkeypatch.setattr(engine, "test_example", lambda rule: go.wait(10) and trying(rule))
     driver.example(world.write("매출_1.csv", rows(5), at("08:42", 13)))
     QTest.mouseClick(driver.app.next_buttons[0], Qt.LeftButton)
-    pump(driver)
+    driver.wait(lambda: "점검 중..." in driver.texts())
     again = driver.app.links["미리 점검"]
-    assert "점검 중..." in driver.texts() and not again.isEnabled() and driver.app.next_buttons[0].isEnabled()
+    assert driver.app.page == "confirm" and not again.isEnabled() and driver.app.next_buttons[0].isEnabled()
     go.set()
     driver.settle()
     assert "점검 중..." not in driver.texts() and "통과" in driver.texts() and again.isEnabled()
@@ -942,7 +950,7 @@ def test_delete_asks_first(driver, world, monkeypatch):
     world.check(at("09:01"))
     world.time = at("09:02")
     driver.tasks["시험용"] = []
-    driver.settle(0.5)
+    driver.watched()
     answers, asked = [False, True], []
     monkeypatch.setattr(driver.app, "ask", lambda *a: (asked.append(a), answers.pop(0))[1])
     driver.show_list()
@@ -982,7 +990,7 @@ def test_text_from_outside_is_never_formatted(driver, world, monkeypatch):
     example = world.write("결과_1.csv", rows(3), at("08:50", 13))
     world.rule("a*.csv", name="처음", folder=str(world.other))
     driver.tasks["시험용"] = []
-    driver.settle(0.3)
+    driver.watched()
     rule = world.rule("결과*.csv", name=name, columns=[name], sheet=name, example=str(example))
     driver.show_list()
     driver.click_row("처음")
@@ -1329,7 +1337,7 @@ def test_a_rule_does_not_become_a_table_whose_content_nobody_read(driver, world,
     rule = word_rule(world)
     if save == "저장":
         driver.tasks["시험용"] = []
-        driver.settle(0.5)
+        driver.watched()
     example, put_right = unread(world, monkeypatch, why)
     try:
         driver.app.edit(rule)
@@ -1473,7 +1481,7 @@ class Reading:
     """Holds the reading of files until it is let go."""
 
     def __init__(self, driver, monkeypatch):
-        self.driver, self.started, self.go = driver, threading.Event(), threading.Event()
+        self.driver, self.started, self.go = driver, threading.Event(), driver.hold()
         read = files.read_bytes
 
         def wait(path):

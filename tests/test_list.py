@@ -26,7 +26,7 @@ NO_FILE = "09:00까지 새 파일이 생성되지 않았습니다. 이름 조건
 def driver(world, monkeypatch):
     d = Driver(world, monkeypatch.setattr)
     d.tasks["시험용"] = []
-    d.settle(0.3)
+    d.watched()
     world.time = at("09:02")
     world.store.set("last_check", at("09:01").isoformat())
     d.said = []
@@ -482,7 +482,7 @@ def test_nothing_is_called_new_while_checking_is_off_or_stopped(driver, world):
     driver.show_list()
     driver.click_row("가")
     driver.tasks.clear()
-    driver.settle(0.3)
+    driver.watched()
     becomes(world, rule, PROBLEM)
     refresh(driver)
     assert not driver.app.listing.new.isVisible() and "이전 점검 결과" in driver.texts()
@@ -501,7 +501,7 @@ def test_the_bands_have_an_order(driver, world, tmp_path, monkeypatch):
     driver.show_list()
     driver.click_row("가")
     becomes(world, rule, PROBLEM)
-    driver.settle(0.4)
+    driver.watched()
     driver.app.notice = "저장함"
     driver.app.fill_list()
     listing = driver.app.listing
@@ -531,7 +531,7 @@ def test_nothing_moves_while_the_user_is_choosing_something(driver, world, monke
     driver.settle()
     refresh(driver)
     driver.tasks.clear()  # switched off outside the window
-    driver.settle(0.3)
+    driver.watched()
     listing = driver.app.listing
     assert listing.saved.isVisible() and not listing.new.isVisible() and not listing.state.isVisible()
     monkeypatch.undo()
@@ -548,7 +548,7 @@ def test_tab_goes_from_the_top_to_the_bottom(driver, world, monkeypatch, tmp_pat
     driver.app.auto.shortcut = toast.Shortcut(str(tmp_path), "ResultChecker.Test")
     rules = many(world)[:3]
     driver.show_list()
-    driver.settle(0.3)
+    driver.watched()
     becomes(world, rules[1], PROBLEM), becomes(world, rules[2], UNKNOWN)
     refresh(driver)
     app, listing = driver.app, driver.app.listing
@@ -942,7 +942,7 @@ def test_nothing_is_cut_off_at_any_text_size(driver, world, state, size):
             world.time = at("09:40")
         else:
             driver.tasks.clear()
-            driver.settle(0.3)
+            driver.watched()
         driver.show_list()
         driver.look(state)
         assert driver.app.listing.state.isVisible() == (state != "규칙 없음")

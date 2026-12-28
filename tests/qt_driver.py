@@ -3,6 +3,7 @@
 import os
 import re
 import sys
+import threading
 import time
 
 # A large screen, given by a relative path: Qt would take the colon of a drive for the end of the file name.
@@ -20,6 +21,7 @@ FORBIDDEN_WORDS = re.compile(r"cron|정규식|해시|JSON|SHA|regex|SQL|스케�
 
 class Driver:
     def __init__(self, world, patch):
+        import flow
         import theme
         import ui
         from widgets import Text
@@ -47,6 +49,10 @@ class Driver:
         patch(windows, "task_enabled", lambda name: name in self.tasks)
         patch(ui.App, "report", lambda app, *error: self.errors.append(error))
         patch(ui, "WATCH_MS", 100)
+        self.held = []
+        self.looks = [0, 0]  # answers of Windows that the window has taken over: automatic checking, notifications
+        for n, (owner, name) in enumerate(((flow.AutoCheck, "seen"), (ui.App, "_notices_seen"))):
+            patch(owner, name, self._counted(n, getattr(owner, name)))
         # A dialog would wait for a user who is not there: a test says what is picked.
         self.pick = []
         patch(ui.QFileDialog, "getOpenFileName", lambda *_: (str(self.pick.pop(0)) if self.pick else "", ""))
@@ -63,7 +69,18 @@ class Driver:
         self.app.activateWindow()
         self.settle()
 
+    def hold(self):
+        """An event for background work to wait for. When the test ends, whatever became of it, nothing waits any more."""
+        self.held.append(threading.Event())
+        return self.held[-1]
+
     def close(self):
+        for event in self.held:
+            event.set()
+        until = time.monotonic() + 10
+        while self.pending and time.monotonic() < until:  # it must not get into the next test
+            self.qt.processEvents()
+            time.sleep(0.003)
         self.app.watch_timer.stop()
         self.app.refresh_timer.stop()
         self.app.close()
@@ -81,6 +98,27 @@ class Driver:
             assert time.monotonic() < started + 20, "background work did not finish"
         for _ in range(3):  # what the last step asked for: showing and arranging new controls
             self.qt.processEvents()
+
+    def _counted(self, n, method):
+        def counted(*args):
+            result = method(*args)
+            self.looks[n] += 1
+            return result
+        return counted
+
+    def wait(self, condition, seconds=10):
+        """Run the window until this is so, whatever its background work does. The time is only for what never comes."""
+        until = time.monotonic() + seconds
+        while not condition():
+            assert time.monotonic() < until, "it did not happen"
+            self.qt.processEvents()
+            time.sleep(0.003)
+
+    def watched(self):
+        """Wait until the window has seen what Windows says now. The first answer may be from before."""
+        enough = [n + 2 for n in self.looks]
+        self.wait(lambda: all(n >= least for n, least in zip(self.looks, enough)))
+        self.settle(0)
 
     def visible(self, kind=QWidget):
         return [w for w in self.app.findChildren(kind) if w.isVisible()]
