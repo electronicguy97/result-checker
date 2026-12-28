@@ -1312,7 +1312,11 @@ class App(QWidget):
             self.listing.pane.view.verticalScrollBar().setValue(0)
         self.chosen, self.by_user = rule_id, True
         self._show_chosen()
-        self.listing.show_pane() if jump else self.listing.show_row()
+        if jump:
+            self.listing.table.scrollTo(self.listing.table.currentIndex())
+            self.listing.show_pane()
+        else:
+            self.listing.show_row()
 
     def show_next(self):
         now = self.look_at.index(self.chosen) if self.chosen in self.look_at else -1

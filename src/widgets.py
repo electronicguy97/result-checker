@@ -567,7 +567,7 @@ class Table(QTableView):
     """One stop of the Tab key. The chosen row is the one under the list; without one the keyboard still has a place."""
     picked = Signal(object, bool)  # the id of a row that the user chose; whether with the mouse
     entered = Signal()  # Enter in the chosen row
-    reached = Signal()  # the keyboard comes here
+    reached = Signal()  # the keyboard comes here, or stays on its row
 
     def __init__(self):
         super().__init__()
@@ -626,6 +626,9 @@ class Table(QTableView):
         self.viewport().update()
         return chosen is not None and (chosen, self.currentIndex().row()) != before
 
+    def row_seen(self):
+        return self.viewport().rect().intersects(self.visualRect(self.currentIndex()))
+
     def place(self):
         """The rectangle of the row that has the keyboard, inside this widget, or None."""
         index = self.currentIndex()
@@ -655,7 +658,9 @@ class Table(QTableView):
             self._pick(0 if key == Qt.Key_Home else last)
         elif key in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, *steps):
             self._pick(max(now, 0))
-        elif key not in (Qt.Key_Left, Qt.Key_Right):  # one stop for a row
+        elif key in (Qt.Key_Left, Qt.Key_Right):  # one stop for a row
+            self.reached.emit()
+        else:
             event.ignore()
 
     def mousePressEvent(self, event):
@@ -676,7 +681,6 @@ class Table(QTableView):
         if not self.currentIndex().isValid():
             self.selectionModel().setCurrentIndex(self.model().index(0, 1), QItemSelectionModel.NoUpdate)
         if event.reason() != Qt.MouseFocusReason:
-            self.scrollTo(self.currentIndex())
             self.reached.emit()
         self.viewport().update()
 
@@ -900,15 +904,17 @@ class ListPage(QWidget):
                 self.pane.view, self.pane.folder, self.pane.edit, self.pane.mark]
 
     def take(self, rows, chosen):
+        """New rows. The table follows the chosen one, but not from where the user had scrolled it out of sight."""
+        seen = self.table.row_seen()
         moved = self.table.take(rows, chosen)
         self.arrange()
-        if moved:
+        if moved and seen:
             self.table.scrollTo(self.table.currentIndex())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         table = self.table
-        seen = table.viewport().rect().intersects(table.visualRect(table.currentIndex()))
+        seen = table.row_seen()
         self.arrange()
         if seen:
             table.scrollTo(table.currentIndex())
@@ -986,7 +992,8 @@ class ListPage(QWidget):
             self.outer.verticalScrollBar().setValue(self.pane.y())
 
     def show_row(self):
-        """Where everything scrolls together: the row that has the keyboard comes into view."""
+        """The row that has the keyboard comes into view, in the table and where everything scrolls together."""
+        self.table.scrollTo(self.table.currentIndex())
         if self.one and (area := self.table.place()):
             area.translate(self.table.pos())
             self.outer.ensureVisible(0, area.top(), 0, 0)

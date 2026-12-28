@@ -698,6 +698,54 @@ def test_the_keyboard_leaves_the_name_when_it_is_no_stop_any_more(driver, world,
         assert driver.under()[0] == "가" and driver.key(Qt.Key_Tab) is listing.pane.folder
 
 
+@pytest.mark.parametrize("large", [False, True])
+@pytest.mark.parametrize("row,keys", [
+    (0, [Qt.Key_Up, Qt.Key_Home, Qt.Key_PageUp, Qt.Key_Left, Qt.Key_Right]), (29, [Qt.Key_Down, Qt.Key_End, Qt.Key_PageDown]),
+    (12, [Qt.Key_Left, Qt.Key_Right])])
+def test_a_key_that_stays_on_the_row_brings_it_back(driver, world, row, keys, large):
+    for i in range(30):
+        judged(world, f"봇 {i:02}", PROBLEM if i < 3 else NORMAL)
+    driver.show_list()
+    small(driver) if large else None
+    listing, table = driver.app.listing, driver.app.listing.table
+    driver.click_row(f"봇 {row:02}")
+    bar, outer = table.verticalScrollBar(), listing.outer.verticalScrollBar()
+    for key in keys:
+        bar.setValue(0 if row > 15 else bar.maximum())
+        outer.setValue(outer.maximum())
+        away = bar.value()
+        assert not table.viewport().rect().intersects(table.visualRect(table.currentIndex()))
+        refresh(driver)
+        becomes(world, world.store.rules()[5], NORMAL, f"새 까닭 {key}")
+        refresh(driver)
+        assert bar.value() == away and driver.app.focusWidget() is table, "the user scrolled there"
+        driver.key(key)
+        assert table.currentIndex().row() == row == names(driver).index(driver.under()[0])
+        assert table.viewport().rect().contains(table.visualRect(table.currentIndex())) and seen(driver, chosen_row(driver))
+
+
+def test_the_list_follows_a_row_only_from_where_it_was_seen(driver, world):
+    """Rows above the chosen one come and go while the user looks at another part of the list."""
+    rules = [judged(world, f"봇 {i:02}", NORMAL) for i in range(40)]
+    driver.show_list()
+    table = driver.app.listing.table
+    bar = table.verticalScrollBar()
+    driver.click_row("봇 30")
+    bar.setValue(0)
+    becomes(world, rules[35], PROBLEM)
+    refresh(driver)
+    assert table.currentIndex().row() == 31 and bar.value() == 0, "it moved, out of sight"
+    driver.click_row("봇 30")
+    marks = table.visualRect(table.currentIndex())
+    assert table.viewport().rect().contains(marks)
+    becomes(world, rules[30], PROBLEM)
+    refresh(driver)
+    assert table.currentIndex().row() == 0 and table.viewport().rect().contains(table.visualRect(table.currentIndex())), "seen before"
+    bar.setValue(bar.maximum())
+    driver.press("다음 문제")
+    assert driver.under()[0] == "봇 35" and table.viewport().rect().contains(table.visualRect(table.currentIndex()))
+
+
 def test_the_name_is_no_stop_of_the_tab_key(driver, world):
     for name in ("가", "나"):
         judged(world, name, PROBLEM)
