@@ -133,6 +133,7 @@ NEVER = OSError(22, "요소가 없습니다", None, -2147023728)  # as Windows a
     ([NEVER, NEVER, NEVER, 0], 1, None),
     ([NEVER], 1, "첫 알림을 받지 않았습니다"),
     ([1], 0, "꺼져 있습니다"),
+    ([99], 1, None),  # no meaning known: not a reason to stay silent
     ([OSError(22, "x", None, -2147024891)], 0, "x"),
 ])
 def test_the_setting_decides(monkeypatch, answers, shown, error):
@@ -153,7 +154,7 @@ def test_the_setting_decides(monkeypatch, answers, shown, error):
 
 
 @pytest.mark.parametrize("answer,off", [
-    (0, False), (1, True), (2, True), (3, True), (NEVER, False), (OSError(22, "x", None, -2147024891), False)])
+    (0, False), (1, True), (2, True), (3, True), (4, True), (99, False), (-1, False), (NEVER, False), (OSError(22, "x", None, -2147024891), False)])
 def test_switched_off_only_when_windows_says_so(monkeypatch, answer, off):
     windows = Notifier(answer)
     monkeypatch.setattr(toast, "is_listed", lambda _: True)

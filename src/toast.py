@@ -276,7 +276,7 @@ def _may_notify(notifier):
         if e.winerror == _NOT_FOUND:
             return None
         raise
-    return setting.value == 0
+    return setting.value not in (1, 2, 3, 4)  # off for this program, for the user, by policy, by the program itself
 
 
 def switched_off(app_id):
