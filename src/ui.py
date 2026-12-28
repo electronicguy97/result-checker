@@ -286,6 +286,11 @@ class App(QWidget):
         # The user may have been to the settings of Windows.
         if event.type() in (QEvent.WindowActivate, QEvent.ApplicationPaletteChange) and getattr(self, "page", "") and theme.follow_windows():
             self.restyle()
+        if event.type() == QEvent.WindowStateChange and getattr(self, "page", ""):
+            if self.isMinimized():
+                self.refresh_timer.stop()
+            elif event.oldState() & Qt.WindowMinimized:
+                self.update_page()
         return super().event(event)
 
     def restyle(self):
@@ -1334,7 +1339,10 @@ class App(QWidget):
         self.update_page(drop_notice=not self.keep_notice)
 
     def update_page(self, drop_notice=False):
-        """Something may have changed that is not the user's doing. Nothing moves while they are choosing something."""
+        """Something may have changed that is not the user's doing. Nothing moves while they are choosing something, and
+        nothing happens while the window is minimized: event does this when it comes back."""
+        if self.isMinimized():
+            return
         if self.page == "settings":
             self._show_notices()
             self.show_auto()

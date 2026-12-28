@@ -746,6 +746,67 @@ def test_the_list_follows_a_row_only_from_where_it_was_seen(driver, world):
     assert driver.under()[0] == "봇 35" and table.viewport().rect().contains(table.visualRect(table.currentIndex()))
 
 
+def minimize(driver, on=True):
+    driver.app.showMinimized() if on else driver.app.showNormal()
+    driver.settle()
+    assert driver.app.isMinimized() == on
+
+
+def test_nothing_is_refreshed_while_the_window_is_minimized(driver, world, monkeypatch):
+    a, b, c = (judged(world, name, state) for name, state in (("가", PROBLEM), ("나", NORMAL), ("다", NORMAL)))
+    app = driver.app
+    app.notice = "저장함"
+    driver.show_list()
+    driver.click_row("다")
+    app.notice = "저장함"
+    app.fill_list()
+    minimize(driver)
+    assert not app.refresh_timer.isActive()
+    fills = []
+    fill = app.fill_list
+    monkeypatch.setattr(app, "fill_list", lambda *a, **k: (fills.append(1), fill(*a, **k)))
+    becomes(world, a, NORMAL), becomes(world, b, PROBLEM)
+    app._refresh(), app.update_page()
+    app.check_now()
+    driver.settle()
+    assert fills == [] and driver.said == [] and not app.refresh_timer.isActive()
+    minimize(driver, False)
+    assert fills == [1] and app.refresh_timer.isActive(), "at once, and once"
+    assert driver.said == ["새로 확인이 필요합니다: 나"] and app.listing.new.isVisible() and driver.under()[0] == "다"
+    assert "저장함" in driver.texts(), "nobody could read it meanwhile"
+    refresh(driver)
+    assert len(driver.said) == 1 and "저장함" not in driver.texts()
+
+
+def test_what_came_and_went_while_the_window_was_minimized(driver, world):
+    a, b = judged(world, "가", PROBLEM), judged(world, "나", NORMAL)
+    driver.show_list()
+    minimize(driver)
+    becomes(world, b, PROBLEM)
+    driver.app._refresh()
+    becomes(world, b, NORMAL)
+    minimize(driver, False)
+    assert driver.app.unseen == set() and driver.said == [] and not driver.app.listing.new.isVisible()
+    minimize(driver)
+    becomes(world, a, NORMAL), becomes(world, b, PROBLEM)
+    minimize(driver, False)
+    assert driver.app.unseen == {b.id} and driver.said == ["새로 확인이 필요합니다: 나"] and driver.app.listing.new.isVisible()
+    minimize(driver), minimize(driver, False)
+    assert len(driver.said) == 1 and driver.app.listing.new.isVisible(), "still not looked at, and not said again"
+
+
+def test_the_settings_rest_while_the_window_is_minimized(driver, world):
+    judged(world, "가", NORMAL)
+    driver.show_list()
+    driver.press("설정")
+    minimize(driver)
+    driver.app._refresh()
+    world.store.set("last_check", at("09:06").isoformat())
+    assert not driver.app.refresh_timer.isActive() and "마지막 점검 오늘 09:01" in driver.app.last_check.text()
+    minimize(driver, False)
+    assert driver.app.refresh_timer.isActive() and "09:06" in driver.app.last_check.text()
+
+
 def test_the_name_is_no_stop_of_the_tab_key(driver, world):
     for name in ("가", "나"):
         judged(world, name, PROBLEM)
