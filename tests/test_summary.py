@@ -55,9 +55,9 @@ def test_recent_times_and_the_usual_time():
     times = summary.recent_times(rule, matched(at("08:42", 13), at("08:00", 13), at("08:40", 12), at("08:41", 9),
                                                at("08:40", 8), at("08:39", 7)))
     assert times == [at("08:42", 13), at("08:40", 12), at("08:41", 9), at("08:40", 8)], "one a day, at most four"
-    assert summary.usual_time(times) == "08:40" and summary.recent_title(times, False) == "최근 생성 기록"
+    assert summary.usual_time(times) == "08:40" and summary.recent_title(times, False) == "최근 수정 기록"
     assert summary.usual_time([at("08:00", 12), at("09:30", 13)]) == "" and summary.usual_time(times[:1]) == ""
-    assert summary.recent_title(times[:1], False) == "최근 생성 시각" and summary.recent_title(times, True) == "생성 기록"
+    assert summary.recent_title(times[:1], False) == "최근 수정 시각" and summary.recent_title(times, True) == "수정 기록"
 
 
 def test_recent_times_leave_out_unrelated_files():

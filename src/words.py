@@ -58,7 +58,7 @@ HOUR = "시"
 MINUTE = "분"
 UNTIL = "분까지"
 TIME_HELP = "봇이 끝나는 시각보다 늦게 설정하세요."
-USUAL_TIME = " 최근 {time}쯤 생성됐습니다."
+USUAL_TIME = " 최근 {time}쯤 수정됐습니다."
 ONCE = " (1회)"
 CONTINUE = "계속 진행"
 DELETE_QUESTION = "'{name}' 규칙을 삭제하시겠습니까?"
@@ -87,8 +87,8 @@ INTERVAL_OWN = "마감"
 INTERVAL_NAME = "마감 전 시간"
 INTERVAL_UNIT = "시간 전부터"
 INTERVAL_HELP = (
-    "기본 설정에서는 마감 후 {hours}시간 안에 생성된 파일을 지난 마감의 늦은 결과로 처리하고 다음 마감에서 제외합니다. 시간을 직접 입력하면 "
-    "입력한 시간부터 생성된 파일을 모두 점검합니다.")
+    "기본 설정에서는 마감 후 {hours}시간 안에 수정된 파일을 지난 마감의 늦은 결과로 처리하고 다음 마감에서 제외합니다. 시간을 직접 입력하면 "
+    "입력한 시간부터 수정된 파일을 모두 점검합니다.")
 
 # step 2: what counts as a problem
 CHECK_NEW = "새 파일이 없으면 문제로 표시"
@@ -111,7 +111,9 @@ WORD_CONDITIONS = "단어 조건"
 WORDS = "필수 단어가 하나라도 없으면 문제로 표시 (한 줄에 하나씩 입력)"
 WORDS_NAME = "필수 단어"
 BOT_ERRORS = "AI 봇 오류 문구 점검"
-BOT_ERRORS_HELP = "봇이 결과 대신 내부 오류 문구나 설정 내용을 저장했으면 문제로 표시합니다."
+BOT_ERRORS_HELP = (
+    "봇이 결과 대신 저장하는 내부 문구 중 {words}만 찾습니다. 하나라도 있으면 문제로 표시하며, "
+    "다른 오류 문구는 찾지 않습니다.")
 BANNED = "금지 단어가 있으면 문제로 표시 (한 줄에 하나씩 입력)"
 BANNED_NAME = "금지 단어"
 PUSH_TITLE = "외부 알림"
@@ -145,7 +147,7 @@ SAVE = "저장"
 SAVE_ONLY = "저장만 하기"
 SAVE_AND_ON = "저장 후 자동 점검 켜기"
 ALREADY_OUT = "이번 마감의 결과 파일이 이미 있습니다. 점검을 시작할 마감을 선택하세요."
-ALREADY_OUT_DETAIL = "{when}에 생성된 {file} 파일이 있습니다. 저장 전에 있던 파일은 새 파일로 인정하지 않습니다."
+ALREADY_OUT_DETAIL = "{when}에 수정된 {file} 파일이 있습니다. 저장 전에 있던 파일은 새 파일로 인정하지 않습니다."
 FROM_NEXT = "다음 마감({next})부터 점검합니다. {this} 마감은 판정하지 않습니다."
 FROM_THIS = "이번 마감({this})부터 점검합니다. 마감 전에 새 파일이 다시 생성되어야 정상입니다."
 PASSED = "통과"
@@ -215,9 +217,9 @@ YESTERDAY = "어제"
 TOMORROW = "내일"
 
 # when the files of a rule came out
-MADE = "생성 기록"
-MADE_OFTEN = "최근 생성 기록"
-MADE_LAST = "최근 생성 시각"
+MADE = "수정 기록"
+MADE_OFTEN = "최근 수정 기록"
+MADE_LAST = "최근 수정 시각"
 FIRST_DEADLINE = "첫 마감"
 FIRST_DEADLINE_NOTE = "저장한 뒤에 생성된 파일부터 점검합니다."
 

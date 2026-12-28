@@ -129,8 +129,21 @@ def test_fail4_raw_schema(world, name):
     schema = '{"$schema": "https://json-schema.org",\n"type": "object",\n"properties": {"name": {}}}'
     world.rule("*." + name.split(".")[1])
     world.write(name, [["답변"], [schema]] if name.endswith("xlsx") else schema, at("08:50"))
-    problem(world, "AI 봇 오류 문구가 있습니다.")
+    problem(world, 'AI 봇 오류 문구가 있습니다. 찾은 글자: "$schema", "properties".')
     assert world.store.db.execute("SELECT banned_found FROM results").fetchone()[0] == '"$schema", "properties"'
+
+
+def test_the_check_for_bot_errors_says_what_it_looks_for(world):
+    world.rule("*.txt")
+    world.write("결과.txt", "Error: request timed out", at("08:50"))
+    normal(world)  # the verdict is as before; only the words are honest about it
+    assert world.last()["checked"] == '새 파일, 빈 파일 아님, AI 봇 오류 문구("$schema", "properties", PENDING_DELIVERY_NOTICE) 없음'
+
+
+def test_only_files_changed_after_the_deadline(world):
+    world.rule("결과_*.csv", min_rows=9)
+    world.write("결과_1.csv", rows(1), at("09:00") + timedelta(seconds=20))
+    problem(world, "09:00까지 새 파일이 생성되지 않았습니다. 마감 후에 수정된 파일만 있습니다.")
 
 
 @pytest.mark.parametrize("ext,make", [("csv", rows), ("xlsx", excel)])
@@ -176,7 +189,7 @@ def test_fail5_old_content_touched(world):
 def test_new_file_after_deadline_is_a_problem(world):
     world.rule()
     world.write("결과.csv", rows(5), at("09:03"))
-    problem(world, "09:00까지 새 파일이 생성되지 않았습니다.", "09:03에 늦게 생성됐습니다. 파일: 결과.csv", when="09:05")
+    problem(world, "09:00까지 새 파일이 생성되지 않았습니다.", "늦게 생성됐습니다. 수정 시각: 09:03, 파일: 결과.csv", when="09:05")
 
 
 # --- a result that comes late belongs to the deadline it missed ------------------
@@ -197,7 +210,7 @@ def test_late_file_does_not_cover_the_next_day(world):
     assert world.check(at("09:06")) == []
     last = world.last()
     assert last["state"] == "문제 있음" and last["deadline"] == DEADLINE
-    assert last["reason"].endswith("09:03에 늦게 생성됐습니다. 파일: 결과_14.csv")
+    assert last["reason"].endswith("늦게 생성됐습니다. 수정 시각: 09:03, 파일: 결과_14.csv")
     assert daily(world, 15) == ["문제 있음"]  # the bot stopped the next day
     assert len(world.notices) == 2
 
@@ -306,7 +319,7 @@ def test_ok_each_failure_rule(world, case):
         world.write("결과_1.csv", rows(5, "old"), at("08:50", 13))
         world.rule("결과_*.csv")
         world.write("결과_2.csv", rows(6, "new"), at("08:42"))
-    normal(world, "08:42 생성")
+    normal(world, "08:42 수정")
 
 
 @pytest.mark.parametrize("encoding", ["cp949", "utf-8", "utf-8-sig", "utf-16"])
@@ -856,7 +869,7 @@ def test_reason_of_a_late_file(world):
     [(state, reason)] = world.check(at("09:01")) or [(None, "")]
     world.check(at("09:21"))
     assert state == "문제 있음" and world.last()["reason"] == (
-        "09:00까지 새 파일이 생성되지 않았습니다. 최근 파일: 1월 13일 (화) 08:42. 09:20에 늦게 생성됐습니다. 파일: 매출_14.xlsx")
+        "09:00까지 새 파일이 생성되지 않았습니다. 최근 파일: 1월 13일 (화) 08:42. 늦게 생성됐습니다. 수정 시각: 09:20, 파일: 매출_14.xlsx")
 
 
 def test_a_reason_saved_by_an_older_version_can_be_continued(world):
@@ -867,7 +880,7 @@ def test_a_reason_saved_by_an_older_version_can_be_continued(world):
     world.write("매출_14.csv", rows(4), at("09:20"))
     world.check(at("09:21"))
     assert world.last()["reason"] == (
-        "09:00까지 새 파일 없음(이름 규칙에 맞는 파일이 하나도 없음). 09:20에 늦게 생성됐습니다. 파일: 매출_14.csv")
+        "09:00까지 새 파일 없음(이름 규칙에 맞는 파일이 하나도 없음). 늦게 생성됐습니다. 수정 시각: 09:20, 파일: 매출_14.csv")
 
 
 def test_a_notice_names_the_rule_once(world):

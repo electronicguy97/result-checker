@@ -107,7 +107,7 @@ def late_hint(rule, modified):
     """A hint that the deadline is set too early for this bot, or ""."""
     if not modified or not engine.looks_late(rule, modified):
         return ""
-    return f"선택한 파일은 {modified:%H:%M}에 생성됐고 마감은 {rule.time}입니다. 봇이 보통 이 시각에 끝나면 마감을 늦추세요."
+    return f"선택한 파일은 {modified:%H:%M}에 수정됐고 마감은 {rule.time}입니다. 봇이 보통 이 시각에 끝나면 마감을 늦추세요."
 
 
 # --- making a rule --------------------------------------------------------------
@@ -160,7 +160,7 @@ def with_when(draft, days, time, hours=None):
 def with_conditions(draft, on, texts, source="", source_sheet=""):
     """on: {condition: bool}. texts: what is typed for min_rows, columns, words and banned (one item per line).
 
-    on["bot_errors"] stands for the words in DEFAULT_BANNED, which are never shown. A file whose content cannot
+    on["bot_errors"] stands for the words in DEFAULT_BANNED, which the user cannot edit. A file whose content cannot
     be read has no fields for words: those of the draft stay.
     """
     changes = {key: on[key] for key in ("check_new", "allow_same", "check_nonempty", "push")}
@@ -204,16 +204,16 @@ def one_off_reason(store, rule, now, matched=None):
         return ""
     if now.date() - days[0] > REPEATS_WITHIN:
         year = "" if days[0].year == now.year else f"{days[0].year}년 "
-        return f"최근 파일은 {year}{date_text(days[0])}에 생성됐고 그 뒤로 새 파일이 없습니다."
+        return f"최근 파일은 {year}{date_text(days[0])}에 수정됐고 그 뒤로 새 파일이 없습니다."
     if len(days) > 1 and days[0] - days[1] <= REPEATS_WITHIN:
         return ""
     if files.was_downloaded(rule.example):
-        return "인터넷에서 내려받은 파일이며, 다른 날짜에 생성된 비슷한 파일이 없습니다."
+        return "인터넷에서 내려받은 파일이며, 다른 날짜에 수정된 비슷한 파일이 없습니다."
     if files.was_overwritten(rule.example):
         return ""
     if len(matched) > 1 and len(days) == 1:
-        return f"비슷한 이름의 파일 {len(matched):,}개가 모두 같은 날 생성됐습니다."
-    return "다른 날짜에 생성된 비슷한 파일이 없습니다."
+        return f"비슷한 이름의 파일 {len(matched):,}개가 모두 같은 날 수정됐습니다."
+    return "다른 날짜에 수정된 비슷한 파일이 없습니다."
 
 
 def save(data_dir, rule, now, skip_deadline=None):

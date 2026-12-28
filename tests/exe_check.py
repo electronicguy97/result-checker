@@ -83,7 +83,7 @@ case("5 시각만 갱신", P, "시각만 바뀌고", "새.csv", None, old=rows(5
 case("정상 한글 CP949", N, "5행", "새 보고서.csv", rows(5).encode("cp949"), columns=["거래처"])
 case("정상 UTF-8", N, "5행", "새.csv", rows(5))
 case("정상 엑셀", N, "80행", "새.xlsx", excel(80), source=str(source), min_rows=80)
-case("정상 마감 직전", N, "생성: 새.txt", "새.txt", "끝", at=deadline.replace(second=0, microsecond=0) - timedelta(seconds=1))
+case("정상 마감 직전", N, "수정: 새.txt", "새.txt", "끝", at=deadline.replace(second=0, microsecond=0) - timedelta(seconds=1))
 case("정상 같은 내용 허용", N, "5행", "새.csv", rows(5), old=rows(5), allow_same=True)
 case("불가 폴더 없음", U, "폴더를 열 수 없습니다.", "새.csv", None, missing=True)
 case("불가 깨진 엑셀", U, "엑셀 파일을 열 수 없습니다.", "새.xlsx", b"PK broken")

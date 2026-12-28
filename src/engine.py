@@ -174,11 +174,12 @@ def check_content(rule, data):
             problems.append("필수 단어가 없습니다. 없는 단어: " + ", ".join(missing) + ".")
     if rule.banned:
         bot_errors, own = split_banned(rule.banned)
-        checked += ["AI 봇 오류 문구 없음"] * bot_errors + ["금지 단어 없음"] * bool(own)
+        checked += [f"AI 봇 오류 문구({', '.join(DEFAULT_BANNED)}) 없음"] * bot_errors + ["금지 단어 없음"] * bool(own)
         verdict.banned_found = [w for w in rule.banned if files.norm(w) in text]
         own = [w for w in own if w in verdict.banned_found]
-        if len(own) < len(verdict.banned_found):
-            problems.append("AI 봇 오류 문구가 있습니다.")
+        left_by_bots = [w for w in verdict.banned_found if w not in own]
+        if left_by_bots:
+            problems.append("AI 봇 오류 문구가 있습니다. 찾은 글자: " + ", ".join(left_by_bots) + ".")
         if own:
             problems.append("금지 단어가 있습니다. 찾은 단어: " + ", ".join(own) + ".")
 
@@ -238,7 +239,7 @@ def evaluate(rule, start, deadline, now, before, known):
         verdict.file, verdict.sha, verdict.modified = name, sha, modified
         if verdict.outcome == "pass":
             rows = "" if verdict.rows is None else f", {verdict.rows:,}행"
-            verdict.reason = f"{when(modified, deadline)} {'생성' if rule.check_new else '수정'}{rows}: {name}"
+            verdict.reason = f"{when(modified, deadline)} 수정{rows}: {name}"
             if rule.check_new:
                 verdict.checked.insert(0, "새 파일" + (" (같은 내용 허용)" if rule.allow_same else ""))
             if rule.opaque:
@@ -271,7 +272,7 @@ def evaluate(rule, start, deadline, now, before, known):
         return Verdict("fail", f"{missing} {why}", file=name)
     if newest_first:
         times = [t for t in (_mtime(current[n]) for n in newest_first) if t <= deadline]
-        detail = f"최근 파일: {when(times[0], deadline)}" if times else "마감 후에 생성된 파일만 있습니다."
+        detail = f"최근 파일: {when(times[0], deadline)}" if times else "마감 후에 수정된 파일만 있습니다."
         return Verdict("fail", f"{missing} {detail}")
     return Verdict("fail", f"{missing} 이름 조건에 맞는 파일이 없습니다.")
 
@@ -401,7 +402,7 @@ def _note_late(store, rule, last, before, now):
     if found.outcome != "pass":
         return last["reason"]
     so_far = last["reason"].rstrip(".")  # reasons saved by older versions have no full stop
-    reason = f"{so_far}. {when(found.modified, last['deadline'])}에 늦게 생성됐습니다. 파일: {found.file}"
+    reason = f"{so_far}. 늦게 생성됐습니다. 수정 시각: {when(found.modified, last['deadline'])}, 파일: {found.file}"
     store.note_late(last["id"], rule.id, reason, found, now)
     return reason
 

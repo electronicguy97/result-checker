@@ -52,8 +52,8 @@ def test_first_time_user_makes_a_rule_and_turns_checking_on(driver, world):
     assert str(world.folder) in driver.texts()
     assert all(d.isChecked() for d in app.days) and (app.hour.currentText(), app.minute.currentText()) == ("09", "00")
     assert "첫 마감" in driver.texts() and "내일 09:00" in driver.texts()
-    assert "최근 생성 기록" in driver.texts() and "1월 12일 (월) 08:41" in driver.texts()
-    assert "최근 08:40쯤 생성됐습니다." in driver.all_text() and "매출 보고서, 파일 2개" in driver.texts()
+    assert "최근 수정 기록" in driver.texts() and "1월 12일 (월) 08:41" in driver.texts()
+    assert "최근 08:40쯤 수정됐습니다." in driver.all_text() and "매출 보고서, 파일 2개" in driver.texts()
     assert "행보다 적으면 문제로 표시" not in driver.all_text(), "settings with a good default stay folded"
     driver.look("마감 설정")
     driver.press("다음")
@@ -72,7 +72,7 @@ def test_first_time_user_makes_a_rule_and_turns_checking_on(driver, world):
     world.time = at("08:45")
     driver.press("지금 점검")
     assert "모두 정상" in driver.texts() and "정상 1건" in driver.texts()
-    assert "08:42 생성, 121행: 매출 보고서_2026-01-14.xlsx" in driver.texts()
+    assert "08:42 수정, 121행: 매출 보고서_2026-01-14.xlsx" in driver.texts()
     assert "점검한 조건" not in driver.all_text()
     driver.press("매출 보고서")  # the line opens
     text = driver.all_text()
@@ -221,6 +221,8 @@ def test_folded_settings_are_kept(driver, world):
     assert app.boxes["columns"].toPlainText().split() == ["날짜", "거래처", "매출"]
     assert app.boxes["banned"].toPlainText() == "" and not app.vars["banned"].isChecked()
     assert app.vars["bot_errors"].isChecked() and "AI 봇 오류 문구 점검" in driver.texts()
+    assert '"$schema", "properties", PENDING_DELIVERY_NOTICE' in driver.all_text(), "the help says what is looked for"
+    assert "다른 오류 문구는 찾지 않습니다." in driver.all_text()
     driver.press("행 수가")
     app.min_rows.setText("130")
     driver.press("필수 열이 하나라도")
@@ -364,7 +366,8 @@ def test_step_3_shows_the_files_and_what_is_not_checked(driver, world):
     driver.press("다음")
     assert "오늘 08:42  매출_20260113.csv" in driver.texts() and "외 8개" in driver.texts()
     assert "꺼짐. 행이나 열이 빠져도 알리지 않습니다." in driver.texts()
-    assert "글자 수 한도로 잘린 칸 없음" in driver.all_text() and "$schema" not in driver.all_text()
+    assert "글자 수 한도로 잘린 칸 없음" in driver.all_text()
+    assert 'AI 봇 오류 문구("$schema", "properties", PENDING_DELIVERY_NOTICE) 없음' in driver.all_text()
     driver.look("저장 전 파일 목록")
     driver.click(driver.app.links["표 조건"])
     driver.press("행 수가")
@@ -497,7 +500,7 @@ def test_late_result_and_missed_deadline_on_screen(driver, world):
     world.store.set("last_check", at("10:00").isoformat())
     world.time = at("10:01")
     driver.show_list()
-    assert "09:03에 늦게 생성됐습니다." in driver.all_text() and "정상 (늦게 점검)" in driver.texts()
+    assert "늦게 생성됐습니다. 수정 시각: 09:03" in driver.all_text() and "정상 (늦게 점검)" in driver.texts()
     assert "마감을 늦추세요" in driver.all_text()
     driver.look("늦은 결과")
 
@@ -506,7 +509,7 @@ def test_hint_that_the_deadline_may_be_too_early(driver, world):
     path = world.write("알림_1.txt", "배포가 끝났습니다", at("09:20", 13))
     world.time = at("12:00", 13)
     driver.example(path)
-    assert "선택한 파일은 09:20에 생성됐고 마감은 09:00입니다." in driver.all_text()
+    assert "선택한 파일은 09:20에 수정됐고 마감은 09:00입니다." in driver.all_text()
     driver.look("마감 안내")
     driver.app.hour.setCurrentText("10")
     driver.settle()

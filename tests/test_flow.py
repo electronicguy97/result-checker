@@ -40,13 +40,13 @@ def _one_off(world, pattern, example, now):
 def test_hint_for_a_file_made_only_once(world):
     now = at("12:00", 13)
     world.write("목록.csv", rows(1), at("08:00", 13))
-    assert "다른 날짜에 생성된 비슷한 파일이 없습니다" in _one_off(world, "목록.csv", "목록.csv", now)
+    assert "다른 날짜에 수정된 비슷한 파일이 없습니다" in _one_off(world, "목록.csv", "목록.csv", now)
     world.write("보고서_1.csv", rows(1), at("08:00", 13))
     world.write("보고서_2.csv", rows(2), at("08:10", 13))
-    assert "2개가 모두 같은 날" in _one_off(world, "보고서_*.csv", "보고서_1.csv", now)
+    assert "2개가 모두 같은 날 수정됐습니다." in _one_off(world, "보고서_*.csv", "보고서_1.csv", now)
     world.write("보고서_3.csv", rows(3), at("08:00", 6))  # weekly
     assert _one_off(world, "보고서_*.csv", "보고서_1.csv", now) == ""
-    assert "1월 13일 (화)에 생성됐고 그 뒤로" in _one_off(world, "보고서_*.csv", "보고서_1.csv", at("12:00", 25))
+    assert "1월 13일 (화)에 수정됐고 그 뒤로" in _one_off(world, "보고서_*.csv", "보고서_1.csv", at("12:00", 25))
     assert _one_off(world, "없음_*.csv", "없음_1.csv", now) == ""
 
 
@@ -217,7 +217,7 @@ def test_status_of_each_state(world):
     seen = [flow.rule_status(world.store, r, now, True) for r in (good, bad, unknown)]
     assert [s.state for s in seen] == ["정상", "문제 있음", "확인 불가"]
     assert [s.needs_action for s in seen] == [False, True, True]
-    assert seen[0].checked and "08:42 생성" in seen[0].reason
+    assert seen[0].checked and "08:42 수정" in seen[0].reason
     assert "다른 파일을 선택하세요" in seen[1].to_do and "직접 열어" in seen[2].to_do
     assert flow.list_summary(world.store, seen, now) == "문제 있음 1, 확인 불가 1, 정상 1    마지막 점검: 09:01"
     off = flow.rule_status(world.store, bad, now, False)

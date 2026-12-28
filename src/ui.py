@@ -22,7 +22,7 @@ import windows
 import words as W
 from engine import NORMAL, PROBLEM, UNKNOWN, when
 from flow import LATE_HOURS, Mistake, deadline_text
-from store import Store
+from store import DEFAULT_BANNED, Store
 from widgets import (Button, Check, Combo, Day, FocusRing, FoldRow, Icon, Line, Panel, Radio, ResultRow, Switch, Text,
                      ThemeChoice)
 
@@ -701,7 +701,7 @@ class App(QWidget):
                   check("banned", W.BANNED, bool(own)),
                   lines_box("banned", W.BANNED_NAME, own, 2),
                   check("bot_errors", W.BOT_ERRORS, bot_errors),
-                  inset(Text(W.BOT_ERRORS_HELP, "small", "sub")))
+                  inset(Text(W.BOT_ERRORS_HELP.format(words=", ".join(DEFAULT_BANNED)), "small", "sub")))
         stack(box, 16, Text(W.PUSH_TITLE, "strong"), 4,
               check("push", W.PUSH, rule.push),
               inset(Text(W.PUSH_HELP, "small", "sub")))
