@@ -165,7 +165,8 @@ class Store:
             if not self.db.execute(
                     "INSERT INTO settings VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value=excluded.value"
                     " WHERE value<excluded.value",
-                    (f"second_look_{last['rule_id']}", last["deadline"].isoformat())).rowcount:
+                    (f"second_look_{last['rule_id']}", last["deadline"].isoformat())).rowcount or self.rule(
+                        last["rule_id"]).deleted_at:  # perhaps while its file was read
                 return False
             if verdict is None:
                 self.db.execute("UPDATE results SET reason=? WHERE id=?", (reason, last["id"]))

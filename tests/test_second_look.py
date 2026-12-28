@@ -672,6 +672,20 @@ def test_a_deleted_rule_is_silent(world):
     assert world.check(at("09:01")) == [] and world.notices == []
 
 
+def test_a_rule_deleted_while_its_file_is_read_is_silent(world, tmp_path):
+    passed(world)
+    before = row(world)
+    world.write("결과.csv", b"", at("08:55"))
+    other, real = Store(str(tmp_path / "data")), world.store.second_look
+
+    def delete_first(*a):
+        other.delete_rule(1, at("09:01"))
+        return real(*a)
+    world.store.second_look = delete_first
+    assert world.check(at("09:01")) == [] and world.notices == [] and row(world) == before
+    other.close()
+
+
 def test_the_mark_is_kept_in_the_settings(world):
     passed(world)
     stays(world)
