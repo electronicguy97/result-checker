@@ -1105,6 +1105,73 @@ def test_the_user_can_choose_another_sheet_of_the_source(driver, world, choice, 
     assert world.store.rules()[0].source_sheet == sheet
 
 
+def confusing(world, name, sheet="(첫 번째 시트)"):
+    """A workbook whose second sheet has the name that stands for the first one, and is empty."""
+    import openpyxl
+    book = openpyxl.Workbook()
+    book.active.title = "기준"
+    for row in excel(1):
+        book.active.append(row)
+    book.create_sheet(sheet)
+    path = world.other / name
+    book.save(path)
+    os.utime(path, (at("08:42", 13).timestamp(),) * 2)
+    return path
+
+
+@pytest.mark.parametrize("index,saved", [(0, ""), (1, "기준"), (2, "(첫 번째 시트)")])
+def test_a_sheet_that_is_called_the_first_sheet(driver, world, index, saved):
+    path = confusing(world, "결과_1.xlsx")
+    driver.example(path)
+    app = driver.app
+    if NAMES not in app.unfolded:
+        driver.fold(NAMES)
+    assert len({app.sheet.itemText(i) for i in range(3)}) == 3, "each looks different"
+    app.sheet.setCurrentIndex(index)
+    app.sheet.activated.emit(index)
+    driver.settle()
+    assert driver.app.sheet.currentIndex() == index and driver.app.draft.sheet == saved
+    driver.fold(CONDITIONS)
+    app.use_source(str(path))
+    app.source_sheet.setCurrentIndex(index)
+    assert "없습니다" not in app.source_label.text()
+    app.use_source(str(path))
+    assert app.source_sheet.currentIndex() == index, "the same choice for another source"
+    driver.click(app.next_buttons[0])
+    driver.settle()
+    assert ("통과" in driver.texts()) == (index < 2)
+    driver.press("저장만 하기")
+    [rule] = world.store.rules()
+    assert (rule.sheet, rule.source_sheet) == (saved, saved)
+    app.edit(rule)
+    driver.settle()
+    assert app.sheet.currentIndex() == index == app.source_sheet.currentIndex()
+    driver.click(app.next_buttons[0])
+    driver.press("저장만 하기")
+    assert (world.store.rules()[0].sheet, world.store.rules()[0].source_sheet) == (saved, saved)
+
+
+def test_a_time_that_cannot_be_chosen(driver, world):
+    """Only something else than this window can have saved it."""
+    path = world.write("결과_1.csv", rows(5), at("08:42", 13))
+    driver.app.edit(world.rule("결과_*.csv", example=str(path), time="10:07"))
+    driver.settle()
+    assert (driver.app.hour.value(), driver.app.minute.value(), driver.app.draft.time) == ("10", "00", "10:00")
+
+
+def test_a_lost_sheet_that_is_called_the_first_sheet(driver, world):
+    path = confusing(world, "원본.xlsx", "다른 이름")
+    example = confusing(world, "결과_1.xlsx", "다른 이름")
+    driver.app.edit(world.rule("결과_*.xlsx", folder=str(world.other), example=str(example), sheet="(첫 번째 시트)",
+                               source=str(path), source_sheet="(첫 번째 시트)"))
+    driver.settle()
+    app = driver.app
+    assert app.sheet.currentIndex() == 3 and app.source_sheet.currentIndex() == 3
+    assert "'(첫 번째 시트)' 시트가 없습니다." in app.source_label.text()
+    app.source_sheet.setCurrentIndex(0)
+    assert "없습니다" not in app.source_label.text()
+
+
 def test_another_source_file_keeps_the_sheet(driver, world):
     rule = source_rule(world)
     new = two_sheets(world, "원본 2.xlsx", at("08:00", 13))

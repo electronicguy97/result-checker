@@ -42,6 +42,15 @@ LABEL, PART_LABEL, VALUE = 116, 96, 760  # widths in a form, for letters of the 
 NOTICE_SETTINGS = "ms-settings:notifications"
 
 
+def sheet_text(name):
+    """The name of a sheet, "" for the first one. The first one and a sheet that is really called so look different."""
+    return f"'{name}'" if name == FIRST_SHEET else name or FIRST_SHEET
+
+
+def sheet_items(names):
+    return {name: sheet_text(name) for name in ("", *names)}
+
+
 def column(parent=None, margins=(0, 0, 0, 0)):
     layout = QVBoxLayout(parent)
     layout.setSpacing(0)
@@ -714,8 +723,8 @@ class App(QWidget):
         box = self.setting_fold(page, "names", self.keep_names, lambda: self.names_note)
         self.pattern = QLineEdit(rule.pattern)
         self.pattern.setAccessibleName(W.FILE_NAME)
-        self.kind = Combo(list(KINDS.values()), KINDS[rule.kind], W.KIND)
-        self.sheet = Combo([FIRST_SHEET, *sheets], rule.sheet or FIRST_SHEET, W.SHEET)
+        self.kind = Combo(KINDS, rule.kind, W.KIND)
+        self.sheet = Combo(sheet_items(sheets), rule.sheet, W.SHEET)
         self.found = self.sized(QListWidget(), lines=5, more=42)
         self.found.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.found.setAccessibleName(W.MATCHES)
@@ -771,9 +780,9 @@ class App(QWidget):
             return inset(field, self.error_text(key))
 
         self.source = rule.source
-        self.source_sheet = Combo([FIRST_SHEET], FIRST_SHEET, W.SOURCE_SHEET)
+        self.source_sheet = Combo(sheet_items([]), "", W.SOURCE_SHEET)
         self.lost_sheet = ""  # chosen, but not in the source file any more
-        self.source_sheet.currentTextChanged.connect(lambda _: self.show_lost_sheet())
+        self.source_sheet.currentIndexChanged.connect(lambda _: self.show_lost_sheet())
         self.min_rows = self.sized(QLineEdit(str(rule.min_rows or info["rows"] or 1)), 90)
         self.min_rows.setAccessibleName(W.MIN_ROWS_NAME)
         stack(box, check("check_new", W.CHECK_NEW, rule.check_new),
@@ -818,8 +827,8 @@ class App(QWidget):
             self.keep_conditions()
             self.keep_names()  # last: it changes the kind
         except Mistake as e:
-            self.kind.setCurrentText(KINDS[self.draft.kind])
-            self.sheet.setCurrentText(self.draft.sheet or FIRST_SHEET)
+            self.kind.choose(self.draft.kind)
+            self.sheet.choose(self.draft.sheet)
             self.show_mistake(e)
             return
         self.load_example(same_file=True)
@@ -896,12 +905,11 @@ class App(QWidget):
         self.source = path
         self.vars["source"].setChecked(True)
         self.errors["source"].show_text("")
-        self.show_source(self._sheet(self.source_sheet))
+        self.show_source(self.source_sheet.value())
 
     def show_source(self, sheet=""):
         self.source_label.show_text(self.source)
-        self.source_sheet.clear()
-        self.source_sheet.addItem(FIRST_SHEET)
+        self.source_sheet.show_items(sheet_items([]), "")
         self.source_sheet.hide()
         self.lost_sheet = ""
         if files.kind_of(self.source) == "excel":
@@ -913,16 +921,14 @@ class App(QWidget):
             except (files.Busy, files.Unreadable) as e:
                 self.source_label.setText(f"{self.source} ({e})")
                 names = [sheet] if sheet else []  # keep the answer although the file cannot be read now
-            self.source_sheet.addItems(names)
-            self.source_sheet.setCurrentText(sheet or FIRST_SHEET)
-            self.source_sheet.updateGeometry()
+            self.source_sheet.show_items(sheet_items(names), sheet)
             self.source_sheet.show()
             self.show_lost_sheet()
 
     def show_lost_sheet(self):
         """Say that the source has no such sheet, for as long as it is the chosen one."""
         if self.lost_sheet:
-            lost = self.source_sheet.currentText() == self.lost_sheet
+            lost = self.source_sheet.value() == self.lost_sheet
             self.source_label.setText(
                 f"{self.source} ({W.MISSING_SHEET.format(name=self.lost_sheet)})" if lost else self.source)
 
@@ -931,27 +937,23 @@ class App(QWidget):
     def keep_names(self):
         if self.new_file:  # these are still the names of the file before
             return
-        kind = next(k for k, v in KINDS.items() if v == self.kind.currentText())
-        self.draft = flow.with_names(self.draft, self.name.text(), self.pattern.text(), kind, self._sheet(self.sheet))
+        self.draft = flow.with_names(self.draft, self.name.text(), self.pattern.text(), self.kind.value(),
+                                     self.sheet.value())
 
     def keep_when(self):
         self.draft = flow.with_when(
             self.draft, [i for i, day in enumerate(self.days) if day.isChecked()],
-            f"{self.hour.currentText()}:{self.minute.currentText()}",
+            f"{self.hour.value()}:{self.minute.value()}",
             self.hours.text() if self.limited.isChecked() else None)
 
     def keep_conditions(self):
         texts = {key: box.toPlainText() for key, box in self.boxes.items()}
         self.draft = flow.with_conditions(
             self.draft, {key: box.isChecked() for key, box in self.vars.items()},
-            {**texts, "min_rows": self.min_rows.text()}, self.source, self._sheet(self.source_sheet))
+            {**texts, "min_rows": self.min_rows.text()}, self.source, self.source_sheet.value())
 
     def keep_push(self):
         self.draft = replace(self.draft, push=self.vars["push"].isChecked())
-
-    @staticmethod
-    def _sheet(combo):
-        return "" if combo.currentText() == FIRST_SHEET else combo.currentText()
 
     def keep_all(self):
         self.keep_names()
@@ -1040,7 +1042,7 @@ class App(QWidget):
         add(W.WHEN_ROW, Text(flow.when_text(rule)), W.CHANGE, change("days"))
         add(W.FILE_ROW, stack(column(), Text(rule.pattern), Text(rule.folder, "small", "sub")), W.CHANGE, change("pattern"))
         if rule.kind == "excel":
-            add(W.SHEET, Text(rule.sheet or FIRST_SHEET), W.CHANGE, change("sheet"))
+            add(W.SHEET, Text(sheet_text(rule.sheet)), W.CHANGE, change("sheet"))
         self.matches = texts()
         add(W.MATCHES_ROW, self.matches)
         self.show_matches()
@@ -1383,7 +1385,7 @@ class App(QWidget):
         self.row(page, W.THEMES, line_of(*self.theme_choices.values(), None, gap=20), self.theme_note)
         stack(page, 10, Line(), 10)
         self.alive = Combo([f"{h:02}:{m:02}" for h in range(24) for m in (0, 30)], alive_time, W.ALIVE_TIME)
-        self.alive.activated.connect(lambda _: self.store.set("alive_time", self.alive.currentText()))
+        self.alive.activated.connect(lambda _: self.store.set("alive_time", self.alive.value()))
         self.row(page, W.ALIVE, line_of(Text(W.EVERY_DAY, single=True), self.alive, None), 2, Text(W.LIMIT_SILENT, "small", "sub"))
         stack(page, 10)
         self.notices_text = Text(style="strong", ink="unknown")

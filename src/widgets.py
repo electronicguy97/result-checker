@@ -426,10 +426,12 @@ class Radio(_Choice, QRadioButton):
 
 
 class Combo(QComboBox):
-    def __init__(self, values, value, name):
+    """What is chosen is the value of an item, never its text: a name from outside may look like one of ours."""
+
+    def __init__(self, items, value, name):
+        """items: {value: text}, or the values where they are the texts."""
         super().__init__()
-        self.addItems(values)
-        self.setCurrentText(value)
+        self.show_items(items, value)
         self.setAccessibleName(name)
         self.setMaxVisibleItems(10)
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
@@ -440,6 +442,19 @@ class Combo(QComboBox):
         return QSize(min(widest, px(300)) + 42, control_high())
 
     minimumSizeHint = sizeHint
+
+    def show_items(self, items, value):
+        self.clear()
+        for one, text in items.items() if isinstance(items, dict) else zip(items, items):
+            self.addItem(text, one)
+        self.choose(value)
+        self.updateGeometry()
+
+    def value(self):
+        return self.currentData()
+
+    def choose(self, value):
+        self.setCurrentIndex(max(self.findData(value), 0))
 
     def wheelEvent(self, event):
         event.ignore()  # scrolling the page must not change a deadline
