@@ -141,19 +141,21 @@ def new_draft(path, old=None):
 
 
 def needs_example(store, draft):
-    """True if the rule turned into one for a table while its example could not be read. It is still marked as one whose
-    content is not looked at. A rule that was saved that way before may stay so."""
+    """True if the rule turned into one for a table while its example was not read. It is still marked as one whose content
+    is not looked at. Only a rule that is stored that way already may stay so."""
     if draft.kind == "file" or not draft.opaque:
         return False
     old = store.rule(draft.id) if draft.id else None
-    return old is None or (old.kind, old.example) != (draft.kind, draft.example)
+    return not (old and old.opaque and (old.kind, old.example) == (draft.kind, draft.example))
 
 
-def unread_example(error):
+def unread_example(draft, error):
     if "사용 중" in error or "저장하는 중" in error:
         first = "파일을 사용 중인 프로그램을 닫고 \"다음\"을 다시 누르거나 "
     elif "방식으로 압축" in error:
         first = "엑셀에서 다시 저장한 뒤 \"다음\"을 다시 누르거나 "
+    elif files.kind_of(draft.example) != draft.kind:
+        first = "종류가 맞는지 확인하거나 "
     else:
         first = ""
     return Mistake(f"예시 파일을 읽지 못해 저장할 수 없습니다. {error} {first}다른 파일을 선택하세요.", "names")

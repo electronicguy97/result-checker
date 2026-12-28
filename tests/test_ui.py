@@ -934,6 +934,13 @@ def word_rule(world):
     return world.rule(WORD, name="보고서 봇", example=str(example), opaque=True)
 
 
+def choose_kind(driver, name, settle=True):
+    driver.app.kind.setCurrentText(name)
+    driver.app.kind.activated.emit(driver.app.kind.currentIndex())
+    if settle:
+        driver.settle()
+
+
 def unread(world, monkeypatch, why):
     """(example file, what puts it right) for a table that cannot be read for this reason."""
     path = world.write("보고서.csv" if why == "locked csv" else "보고서.xlsx",
@@ -993,18 +1000,53 @@ def test_only_the_kind_is_changed_to_one_the_file_is_not(driver, world):
             driver.press("취소")
             driver.app.draft = None
             driver.example(world.folder / WORD)
-        driver.press(NAMES)
-        driver.app.kind.setCurrentText("엑셀")
-        driver.app.kind.activated.emit(driver.app.kind.currentIndex())
-        driver.settle()
+        choose_kind(driver, "엑셀")
         driver.click(driver.app.next_buttons[0])
         assert driver.app.page == "setup" and "예시 파일을 읽지 못해" in driver.all_text()
         assert [(r.kind, r.opaque) for r in world.store.rules()] == [("file", True)]
-        driver.app.kind.setCurrentText("일반 파일")
-        driver.app.kind.activated.emit(driver.app.kind.currentIndex())
-        driver.settle()
+        choose_kind(driver, "일반 파일")
         driver.click(driver.app.next_buttons[0])
         assert driver.app.page == "confirm"
+
+
+@pytest.mark.parametrize("by,early", [("kind", False), ("example", False), ("kind", True)])
+def test_a_table_that_was_something_else_for_a_moment(driver, world, by, early):
+    """A rule that looks at the content does not lose that when its own example cannot be read on the way back."""
+    path, word = world.write("보고서.xlsx", excel(5), at("08:50", 13)), world.write(WORD, b"PK word", at("08:50", 13))
+    rule = world.rule("보고서.xlsx", name="보고서 봇", example=str(path), columns=["매출"])
+    driver.app.edit(rule)
+    driver.settle()
+    if by == "kind":
+        choose_kind(driver, "일반 파일")
+    else:
+        driver.example(word)
+    assert driver.app.draft.opaque
+    release = exclusive_handle(path)
+    try:
+        if by == "kind":
+            choose_kind(driver, "엑셀", settle=not early)
+        else:
+            driver.app.use_example(str(path))
+            early or driver.settle()
+        driver.app.leave_setup()
+        driver.settle()
+        assert driver.app.page == "setup" and "예시 파일을 읽지 못해 저장할 수 없습니다." in driver.all_text()
+        assert world.store.rules() == [rule]
+    finally:
+        release()
+    driver.click(driver.app.next_buttons[0])
+    driver.press("저장만 하기")
+    [saved] = world.store.rules()
+    assert (saved.kind, saved.opaque) == ("excel", False)
+
+
+def test_an_example_of_another_kind_is_explained(driver, world):
+    driver.app.edit(word_rule(world))
+    driver.settle()
+    choose_kind(driver, "엑셀")
+    driver.click(driver.app.next_buttons[0])
+    assert "종류가 맞는지 확인하거나 다른 파일을 선택하세요." in driver.app.errors["pattern"].text()
+    driver.look("종류가 다른 예시")
 
 
 def test_going_on_before_the_example_is_read(driver, world):
@@ -1012,8 +1054,7 @@ def test_going_on_before_the_example_is_read(driver, world):
     world.write("보고서.xlsx", excel(5), at("08:50", 13))
     driver.app.edit(replace(rule, example=str(world.folder / "보고서.xlsx")))
     driver.settle()
-    driver.app.kind.setCurrentText("엑셀")
-    driver.app.kind.activated.emit(driver.app.kind.currentIndex())
+    choose_kind(driver, "엑셀", settle=False)
     driver.app.leave_setup()
     driver.settle()
     driver.press("저장만 하기")

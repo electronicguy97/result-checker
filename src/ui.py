@@ -916,7 +916,7 @@ class App(QWidget):
 
     def leave_setup_once_read(self):
         if flow.needs_example(self.store, self.draft):
-            self.show_mistake(flow.unread_example(self.example["error"]))
+            self.show_mistake(flow.unread_example(self.draft, self.example["error"]))
         else:
             self.leave_setup()
 
