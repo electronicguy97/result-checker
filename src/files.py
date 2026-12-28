@@ -7,6 +7,7 @@ import io
 import msvcrt
 import os
 import re
+import sys
 import unicodedata
 import warnings
 import zipfile
@@ -15,12 +16,19 @@ from dataclasses import dataclass, field
 from datetime import date
 from itertools import islice, zip_longest
 
+from openpyxl.cell.text import Text
 from openpyxl.reader.excel import ExcelReader
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
+from openpyxl.xml.constants import SHARED_STRINGS, SHEET_MAIN_NS
+from openpyxl.xml.functions import iterparse
 
 MAX_BYTES = 50 * 1024 * 1024
 # A small file can unpack to thousands of times its size. Real workbooks of 50 MB unpack to about 0.8 GB at the most.
-MAX_UNPACKED = 2 * 1024 * 1024 * 1024
+MAX_UNPACKED = 1024 * 1024 * 1024
+# The different texts of a workbook are all held in memory. Those of real workbooks of 50 MB take up to about 0.7 GB.
+MAX_TEXTS = 1024 * 1024 * 1024
+TEXT_EXTRA = 16  # bytes for the place of each in the list
+MAX_TEXT = 8 * 1024 * 1024  # of one of them in the file. Until it ends its parts can take a hundred times as much.
 MAX_PART = 64 * 1024 * 1024  # of a workbook's styles and the like, which take some 25 times their size in memory
 PIECE = 65536  # bytes to unpack at once
 EXCEL_CELL_LIMIT = 32767
@@ -242,8 +250,8 @@ def _is_formula(value):
 class _Part:
     """One part of a workbook, unpacked in small pieces and only up to a limit."""
 
-    def __init__(self, part):
-        self.part, self.size, self.limit = part, 0, MAX_UNPACKED
+    def __init__(self, part, archive):
+        self.part, self.archive, self.size, self.limit = part, archive, 0, MAX_UNPACKED
 
     def read(self, size=-1):
         if size < 0:  # to be held in memory whole
@@ -251,7 +259,8 @@ class _Part:
             return b"".join(iter(lambda: self.read(PIECE), b""))
         piece = self.part.read(min(size, PIECE))
         self.size += len(piece)
-        if self.size > self.limit:
+        self.archive.unpacked += len(piece)
+        if self.size > self.limit or self.archive.unpacked > MAX_UNPACKED:
             raise _too_large()
         return piece
 
@@ -266,17 +275,39 @@ class _Part:
 
 
 class _Parts(zipfile.ZipFile):
+    unpacked = 0  # by all parts together; the sizes written in the file may be wrong
+
     def open(self, name, *args, **kw):
         _check_method(self.getinfo(name))
-        return _Part(super().open(name, *args, **kw))
+        return _Part(super().open(name, *args, **kw), self)
+
+
+class _Reader(ExcelReader):
+    def read_strings(self):
+        """What openpyxl's own does, with limits on the memory it takes."""
+        found = self.package.find(SHARED_STRINGS)
+        if found is None:
+            return
+        texts, taken = [], 0
+        with self.archive.open(found.PartName[1:]) as part:
+            part.limit = MAX_TEXT
+            events = iterparse(part, ("start", "end"))
+            _, table = next(events)
+            for event, node in events:
+                if event == "end" and node.tag == f"{{{SHEET_MAIN_NS}}}si":
+                    texts.append(Text.from_tree(node).content.replace("x005F_", ""))
+                    table.clear()  # openpyxl keeps an empty shell of each, which is more than most texts
+                    taken += sys.getsizeof(texts[-1]) + TEXT_EXTRA
+                    if taken > MAX_TEXTS:
+                        raise _too_large()
+                    part.limit = part.size + MAX_TEXT  # for the next one
+        self.shared_strings = texts
 
 
 def _open_workbook(data, data_only=False):
     """openpyxl's load_workbook for reading, with limits on what it unpacks."""
-    reader = ExcelReader(io.BytesIO(data), read_only=True, data_only=data_only)
+    reader = _Reader(io.BytesIO(data), read_only=True, data_only=data_only)
     reader.archive = _Parts(io.BytesIO(data))
-    if sum(part.file_size for part in reader.archive.infolist()) > MAX_UNPACKED:
-        raise _too_large()
     reader.read()
     return reader.wb
 

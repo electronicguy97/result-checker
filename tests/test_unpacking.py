@@ -109,8 +109,78 @@ def test_a_workbook_is_read_up_to_the_limit(monkeypatch, read):
     with pytest.raises(files.Unreadable, match=TOO_LARGE) as error:
         read(data)
     assert not isinstance(error.value, files.Broken)
-    monkeypatch.setattr(files, "MAX_UNPACKED", sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(data)).infolist()))
+    whole = sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(data)).infolist())
+    monkeypatch.setattr(files, "MAX_UNPACKED", 2 * whole)  # the beginning of a sheet is read twice
     read(data)
+
+
+@pytest.mark.parametrize("read", READERS.values(), ids=READERS)
+def test_the_limit_is_for_what_comes_out_of_all_parts_together(monkeypatch, read):
+    """The sizes written in the file do not count, nor do parts that are never unpacked."""
+    monkeypatch.setattr(files, "MAX_UNPACKED", MB)
+    read(claims_less(workbook(), "xl/theme/theme1.xml", 50 * MB))
+    data = workbook(**{f"xl_media/{i}": bytes(6 * MB // 10) for i in range(2)})
+    if read is READERS["fingerprint"]:
+        with pytest.raises(files.Unreadable, match=TOO_LARGE):
+            read(data)
+    else:
+        read(data)
+
+
+# --- texts, which a workbook keeps in one place ---------------------------------------------
+
+MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+
+
+def with_texts(body, cells=2):
+    """A workbook whose shared strings are this XML. Its first cells show them."""
+    names = "".join(f'<row><c t="s"><v>{i}</v></c></row>' for i in range(cells))
+    with zipfile.ZipFile(io.BytesIO(workbook())) as z:
+        parts = {name: z.read(name) for name in z.namelist()}
+    parts["[Content_Types].xml"] = parts["[Content_Types].xml"].replace(b"</Types>", (
+        '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument'
+        '.spreadsheetml.sharedStrings+xml"/></Types>').encode())
+    parts["xl/sharedStrings.xml"] = f'<x:sst xmlns:x="{MAIN}" xmlns="{MAIN}">'.encode() + body + b"</x:sst>"
+    parts["xl/worksheets/sheet1.xml"] = f'<worksheet xmlns="{MAIN}"><sheetData>{names}</sheetData></worksheet>'.encode()
+    return packed(parts)
+
+
+@pytest.mark.parametrize("texts,cells", [
+    (b"<si><t>head</t></si><x:si><r><t>two </t></r><r><rPr><b/></rPr><t>runs_x005F_</t></r></x:si><si/>", 3),
+    (b"".join(b"<si><t>%d</t></si>" % i for i in range(50_000)), 50_000)], ids=["kinds", "many"])
+def test_texts_are_read_as_openpyxl_reads_them(texts, cells):
+    data = with_texts(texts, cells)
+    sheet = openpyxl.load_workbook(io.BytesIO(data), read_only=True).active
+    expected = [row[0] for row in sheet.iter_rows(values_only=True)]
+    assert len(expected) == cells and files.parse(data, "excel").text == "\n".join(t for t in expected if t)
+
+
+@pytest.mark.parametrize("read", [READERS["parse"], READERS["sheet names"]])
+@pytest.mark.parametrize("texts", [b"<si><t>ab</t></si>" * 100_000, b"<si/>" * 100_000, b"<si/><si><t>" + b"a" * 90_000 + b"</t></si>"],
+                         ids=["short", "empty", "long"])
+def test_all_texts_together_have_a_limit(monkeypatch, read, texts):
+    data = with_texts(texts)
+    read(data)
+    monkeypatch.setattr(files, "MAX_TEXTS", 80_000)
+    with pytest.raises(files.Unreadable, match=TOO_LARGE) as error:
+        read(data)
+    assert not isinstance(error.value, files.Broken)
+
+
+@pytest.mark.parametrize("inside", [b"<r/>", b"<r>", b"a", b" "], ids=["tags", "nested", "letters", "nothing"])
+def test_a_single_text_has_a_limit_too(inside):
+    """Its parts take up to a hundred times their size until it ends."""
+    data = with_texts(b"<si>" + inside * (12 * MB // len(inside)) + b"</si>")
+    with pytest.raises(files.Unreadable, match=TOO_LARGE) as error:
+        files.parse(data, "excel")
+    assert not isinstance(error.value, files.Broken)
+
+
+def test_the_longest_text_that_fits_in_a_cell_is_read():
+    """32,767 letters, each with a format of its own."""
+    runs = '<r><rPr><b/><sz val="11"/><color rgb="FF112233"/><rFont val="맑은 고딕"/><family val="3"/></rPr><t>가</t></r>' * 32_767
+    assert len(runs.encode()) < files.MAX_TEXT
+    assert files.parse(with_texts(b"<si><t>a</t></si><si>" + runs.encode() + b"</si>"), "excel").cut_cell
 
 
 @pytest.mark.parametrize("read", READERS.values(), ids=READERS)
@@ -134,7 +204,8 @@ def test_a_part_that_is_held_whole_has_a_limit_of_its_own(monkeypatch, read):
 
 
 def test_the_limits_leave_room_for_real_workbooks():
-    assert files.MAX_UNPACKED == 2 * 1024 * MB and files.MAX_PART == 64 * MB
+    assert files.MAX_UNPACKED == 1024 * MB and files.MAX_PART == 64 * MB
+    assert files.MAX_TEXTS == 1024 * MB and files.MAX_TEXT == 8 * MB
 
 
 # --- in a check --------------------------------------------------------------------
