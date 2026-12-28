@@ -1278,6 +1278,7 @@ class App(QWidget):
             listing.pick.setFocus(Qt.OtherFocusReason)
         elif listing.one and self.chosen is not None:
             listing.pane.name.setFocus(Qt.OtherFocusReason)
+            listing.show_pane()
         else:
             listing.table.setFocus(Qt.OtherFocusReason)
 

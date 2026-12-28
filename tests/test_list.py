@@ -426,6 +426,25 @@ def test_the_button_for_new_problems_keeps_the_keyboard(driver, world):
     assert driver.under()[0] == "나"
 
 
+def test_the_name_can_be_seen_when_it_gets_the_keyboard(driver, world):
+    rules = [judged(world, name, NORMAL) for name in ("가", "나", "다")]
+    driver.show_list()
+    driver.click_row("다")
+    small(driver)
+    app, listing = driver.app, driver.app.listing
+    becomes(world, rules[0], PROBLEM), becomes(world, rules[1], PROBLEM)
+    refresh(driver)
+    listing.title.show_new.setFocus(Qt.TabFocusReason)
+    driver.key(Qt.Key_Return)
+    assert driver.key(Qt.Key_Tab) is listing.pane.next
+    listing.outer.verticalScrollBar().setValue(listing.outer.verticalScrollBar().maximum())
+    becomes(world, rules[1], NORMAL)
+    refresh(driver)
+    assert not listing.pane.next.isVisible() and app.focusWidget() is listing.pane.name
+    assert seen(driver, listing.pane.name) and driver.under()[0] == "가"
+    assert driver.key(Qt.Key_Backtab, Qt.ShiftModifier) is listing.table
+
+
 def test_what_was_looked_at_is_not_new_any_more(driver, world):
     rules = [judged(world, name, NORMAL) for name in ("가", "나", "다", "라")]
     driver.show_list()
