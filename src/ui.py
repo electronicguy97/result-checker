@@ -115,6 +115,7 @@ class App(QWidget):
         self.draft = self.example = None
         self.reading = None  # stands for the reading of the example until step 2 shows what was read
         self.new_file = False  # whether that is another file than the one of step 2
+        self.unread = False  # whether the example could not be read the last time
         self.unfolded, self.opened = set(), set()
         self.doubt = ""  # why the user should look at the name condition first
         self.folds, self.when_narrow = {}, []
@@ -481,11 +482,11 @@ class App(QWidget):
             elif page == "setup":
                 self.keep_what_is_valid()
             changed = self.draft != rule
-            self.reading, self.new_file, self.example = None, False, info
+            self.reading, self.new_file, self.example, self.unread = None, False, info, bool(info["error"])
             if not info["error"]:
                 self.draft.opaque = info["opaque"]
             self.show_setup()
-            if go_on and flow.needs_example(self.store, self.draft):
+            if go_on and flow.needs_example(self.store, self.draft, self.unread):
                 self.show_mistake(flow.unread_example(self.draft, info["error"]))
             elif go_on and not changed:
                 self.show_confirm()
@@ -494,7 +495,7 @@ class App(QWidget):
             if page == "setup" and not same_file:  # what is shown belongs to the file before
                 then({**NOTHING_READ, "error": W.NOT_READ})
             elif self.reading is reading:
-                self.reading = None  # "next" goes on without it, unless the content would not be looked at
+                self.reading, self.unread = None, True  # "next" goes on without it, unless flow.needs_example
         self.in_background(work, then, failed)
 
     # --- step frame ---------------------------------------------------------------------
@@ -940,7 +941,7 @@ class App(QWidget):
         except Mistake as e:
             self.show_mistake(e)
             return
-        if self.reading or flow.needs_example(self.store, self.draft):
+        if self.reading or flow.needs_example(self.store, self.draft, self.unread):
             self.load_example(same_file=True, go_on=True)  # not read yet, or perhaps readable by now
         else:
             self.show_confirm()

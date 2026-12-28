@@ -140,13 +140,14 @@ def new_draft(path, old=None):
     return replace(draft, days=old.days, time=old.time, hours=old.hours, push=old.push) if old else draft
 
 
-def needs_example(store, draft):
-    """True if the rule turned into one for a table while its example was not read. It is still marked as one whose content
-    is not looked at. Only a rule that is stored that way already may stay so."""
-    if draft.kind == "file" or not draft.opaque:
+def needs_example(store, draft, unread=False):
+    """True if the draft is not marked right, because its example was not read: as a table whose content is not looked at,
+    or as a file of another kind, where only the example tells whether its content can be looked at. unread: the last
+    reading of the example failed. Only a rule that is stored that way already may stay so."""
+    if not (unread if draft.kind == "file" else draft.opaque):
         return False
     old = store.rule(draft.id) if draft.id else None
-    return not (old and old.opaque and (old.kind, old.example) == (draft.kind, draft.example))
+    return not (old and (old.opaque, old.kind, old.example) == (draft.opaque, draft.kind, draft.example))
 
 
 def unread_example(draft, error):

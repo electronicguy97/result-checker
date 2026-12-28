@@ -1040,6 +1040,64 @@ def test_a_table_that_was_something_else_for_a_moment(driver, world, by, early):
     assert (saved.kind, saved.opaque) == ("excel", False)
 
 
+@pytest.mark.parametrize("name", [WORD, "묶음.zip", "자료.bin"])
+def test_a_file_that_was_never_read_is_not_saved_as_a_text(driver, world, name):
+    """Whether its content can be looked at is not known yet: later every result would be one that cannot be read."""
+    path = world.write(name, b"PK \xff\xfe\x00 no text", at("08:50", 13))
+    release = exclusive_handle(path)
+    try:
+        driver.example(path)
+        for _ in range(2):
+            driver.click(driver.app.next_buttons[0])
+            assert driver.app.page == "setup" and "예시 파일을 읽지 못해 저장할 수 없습니다." in driver.all_text()
+            assert "파일을 사용 중인 프로그램을 닫고 \"다음\"을 다시 누르거나" in driver.all_text()
+        assert world.store.rules() == []
+    finally:
+        release()
+    driver.click(driver.app.next_buttons[0])
+    driver.press("저장만 하기")
+    [saved] = world.store.rules()
+    assert (saved.example, saved.kind, saved.opaque) == (str(path), "file", True)
+
+
+@pytest.mark.parametrize("old,new,opaque", [(WORD, "글.txt", False), ("글.txt", WORD, True)])
+def test_a_file_that_was_never_read_does_not_take_over_how_the_one_before_was_read(driver, world, old, new, opaque):
+    example = world.write(old, b"PK word", at("08:50", 13))
+    rule = world.rule(old, name="봇", example=str(example), opaque=not opaque)
+    path = world.write(new, "끝났습니다", at("08:50", 13))
+    driver.app.edit(rule)
+    driver.settle()
+    release = exclusive_handle(path)
+    try:
+        driver.example(path)
+        driver.click(driver.app.next_buttons[0])
+        assert driver.app.page == "setup" and world.store.rules() == [rule]
+    finally:
+        release()
+    driver.click(driver.app.next_buttons[0])
+    driver.press("저장만 하기")
+    [saved] = world.store.rules()
+    assert (saved.example, saved.opaque) == (str(path), opaque)
+
+
+@pytest.mark.parametrize("example", ["locked", "readable"])
+def test_a_file_that_was_saved_unread_before_can_be_changed(driver, world, example):
+    """0.1.1 could save it. Changing it is not blocked, and reading its example puts it right."""
+    path = world.write(WORD, b"PK word", at("08:50", 13))
+    rule = world.rule(WORD, name="보고서 봇", example=str(path))
+    release = exclusive_handle(path) if example == "locked" else lambda: None
+    try:
+        driver.app.edit(rule)
+        driver.settle()
+        driver.app.minute.setCurrentText("05")
+        driver.click(driver.app.next_buttons[0])
+        driver.press("저장만 하기")
+    finally:
+        release()
+    [saved] = world.store.rules()
+    assert (saved.time, saved.opaque) == ("09:05", example == "readable")
+
+
 def test_an_example_of_another_kind_is_explained(driver, world):
     driver.app.edit(word_rule(world))
     driver.settle()
