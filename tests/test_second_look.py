@@ -851,6 +851,23 @@ def test_content_that_came_again_for_the_next_deadline_is_not_an_older_file(worl
     assert set(world.store.known(1)) == known, "both fingerprints stay"
 
 
+@pytest.mark.parametrize("today,again,said", [
+    (7, 7, "직전 결과(다음.csv)와 내용이 같습니다."),
+    (9, 7, "직전 결과(다음.csv)와 내용이 같습니다."),
+    (9, 9, "이전 파일(오늘.csv)과 내용이 같습니다."),
+])
+def test_a_late_second_look_does_not_pass_for_the_latest_result(world, monkeypatch, today, again, said):
+    """The next deadline had passed before this one was looked at again. What repeats either is a problem as before; the
+    reason names the file of the latest deadline."""
+    results = day_rule_that_waits(world, monkeypatch, rows(today))
+    world.check(at("09:01"))
+    assert world.check(at("09:08")) == [] and [file for _, file, _ in results()] == ["오늘.csv", "다음.csv"]
+    world.write("셋째.csv", rows(again), at("08:50", 16))
+    world.check(at("09:01", 15))
+    [(state, reason)] = [r for r in world.check(at("09:01", 16)) if "셋째" in r[1]]
+    assert state == PROBLEM and reason.endswith("셋째.csv: " + said)
+
+
 def test_the_next_deadline_does_not_wait_when_the_second_look_is_given_up(world, monkeypatch):
     results = day_rule_that_waits(world, monkeypatch, b"")
     world.check(at("09:05"))

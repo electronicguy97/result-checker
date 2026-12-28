@@ -146,10 +146,10 @@ class Store:
                 self._accept(rule_id, verdict, now)
         return bool(added)
 
-    def _accept(self, rule_id, verdict, now):
+    def _accept(self, rule_id, verdict, now, keep_later=False):
         self.db.execute(
             "INSERT INTO known VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET name=excluded.name,"
-            " accepted_at=excluded.accepted_at",
+            " accepted_at=excluded.accepted_at" + " WHERE accepted_at IS NULL OR accepted_at<excluded.accepted_at" * keep_later,
             (rule_id, verdict.sha, verdict.file, now.isoformat()),
         )
 
@@ -179,7 +179,9 @@ class Store:
                 (state, reason, ", ".join(verdict.checked), now.isoformat(), verdict.file, verdict.rows,
                  verdict.sha if state == "정상" else last["sha"], ", ".join(verdict.banned_found), last["id"]))
             if state == "정상":
-                self._accept(last["rule_id"], verdict, now)
+                # When the next deadline passed first, this one still comes before it.
+                overtaken = self.last_result(last["rule_id"])["id"] != last["id"]
+                self._accept(last["rule_id"], verdict, last["checked_at"] if overtaken else now, keep_later=overtaken)
         return True
 
     def second_look_at(self, rule_id):
