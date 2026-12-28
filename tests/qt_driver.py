@@ -81,6 +81,8 @@ class Driver:
         while self.pending and time.monotonic() < until:  # it must not get into the next test
             self.qt.processEvents()
             time.sleep(0.003)
+        self.app.mail.arrived.disconnect()  # a look at what Windows says may still be under way
+        self.qt.processEvents()
         self.app.watch_timer.stop()
         self.app.refresh_timer.stop()
         self.app.close()
