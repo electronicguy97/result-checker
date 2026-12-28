@@ -319,6 +319,17 @@ def _last_deadline(store, rule):
     return last["deadline"] if last else None
 
 
+def shown_result(store, rule, now):
+    """The result that the list is about: the latest. But where the interval is set by the user, the next deadline can
+    pass right after one that failed, and must not hide that failure for the time in which others get theirs late."""
+    last = store.last_result(rule.id)
+    if rule.hours and last and last["deadline"] > now:
+        due = store.last_result(rule.id, now)
+        if due and due["state"] == PROBLEM and not due["false_alarm_at"] and now <= due["deadline"] + LATE_RESULT:
+            return due
+    return last
+
+
 def run_check(store, clock=Clock, notify=None, scheduled=False):
     """Check every rule once. Returns [(rule, state, reason)] recorded by this run."""
     now = clock.now()
@@ -529,7 +540,7 @@ def _alive_notice(store, notify, now):
         return
     states, odd = [], 0
     for rule in store.rules():
-        last = store.last_result(rule.id)
+        last = shown_result(store, rule, now)
         if last and last["state"] == NORMAL and names.is_another_kind(rule, last["file"]):
             odd += 1  # counted on its own, not as normal
         else:

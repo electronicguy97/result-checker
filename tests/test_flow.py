@@ -317,6 +317,53 @@ def test_waiting_for_a_file_is_no_problem(world):
         unlock and unlock()
 
 
+def failed_then_passed(world, **kw):
+    """The file of today was emptied after it had passed, and just after the deadline the one of tomorrow came."""
+    rule = world.rule("a*.csv", **{"hours": 24, **kw})
+    world.write("a1.csv", rows(5), at("08:40"))
+    world.check(at("08:45"))
+    world.write("a1.csv", b"", at("08:55"))
+    world.write("a2.csv", rows(6), at("09:00") + timedelta(seconds=1))
+    assert [state for state, _ in world.check(at("09:01"))] == ["문제 있음", "정상"]
+    return rule
+
+
+def test_a_failure_is_not_hidden_by_the_next_result(world):
+    import summary
+    rule = failed_then_passed(world)
+    problem = world.store.last_result(rule.id, at("09:01"))
+    for now in (at("09:02"), at("12:00")):
+        status = flow.rule_status(world.store, rule, now, True)
+        assert (status.state, status.word, status.result_id) == ("문제 있음", "문제 있음", problem["id"])
+        assert status.reason == problem["reason"] and "내용이 없습니다" in status.to_do and status.needs_action
+        assert status.last_check == "09:01 (09:00 마감)" and status.next_check == "1월 16일 (금) 09:00"
+        assert summary.headline([status], "on", at("09:01"), at("09:00", 16), now)[0] == "확인 필요 1건"
+    later = flow.rule_status(world.store, rule, at("12:00") + timedelta(seconds=1), True)
+    assert (later.state, later.phase) == ("정상", "") and "a2.csv" in later.reason
+    world.store.toggle_false_alarm(problem["id"], at("09:03"))
+    assert flow.rule_status(world.store, rule, at("09:04"), True).state == "정상", "the user has seen it"
+
+
+@pytest.mark.parametrize("time,counts", [("09:30", "정상 0, 문제 1"), ("18:00", "정상 1, 문제 0")])
+def test_the_daily_notice_counts_what_the_list_shows(world, time, counts):
+    failed_then_passed(world)
+    world.store.set("alive_time", time)
+    world.notices.clear()
+    world.check(at(time), scheduled=True)
+    assert world.notices == [("결과 확인 도구", f"점검 중: {counts}, 확인 불가 0")]
+
+
+def test_the_usual_interval_shows_what_it_always_did(world):
+    rule = world.rule("a*.csv")
+    assert [state for state, _ in world.check(at("09:01"))] == ["문제 있음"]
+    world.write("a0.csv", rows(4), at("09:03"))
+    world.check(at("09:04"))  # it came late
+    engine.save_rule(world.store, replace(rule, time="11:00"), at("09:05"))  # the next deadline is less than 3 hours away
+    world.write("a1.csv", rows(5), at("09:10"))
+    assert [state for state, _ in world.check(at("09:15"))] == ["정상"]
+    assert flow.rule_status(world.store, world.store.rule(rule.id), at("09:16"), True).state == "정상"
+
+
 def test_a_deadline_that_nobody_has_looked_at(world):
     rule = world.rule()
     status = flow.rule_status(world.store, rule, at("09:02"), True)

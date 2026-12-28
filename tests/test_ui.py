@@ -486,6 +486,22 @@ def test_a_bot_that_ran_twice_is_asked_about(driver, world):
     assert "파일 이름을 확인하세요" in driver.texts()
 
 
+def test_a_failure_found_by_hand_can_be_seen_and_marked(driver, world):
+    from test_flow import failed_then_passed
+    world.check, check = lambda when: [("문제 있음", ""), ("정상", "")] if when == at("09:01") else check(when), world.check
+    rule = failed_then_passed(world)
+    world.check, world.time = check, at("09:01")
+    driver.tasks["시험용"] = []
+    driver.settle(0.3)
+    driver.show_list()
+    driver.press("지금 점검")
+    assert "확인 필요 1건" in driver.texts() and "모두 정상" not in driver.texts() and "문제 있음" in driver.texts()
+    driver.look("가려지지 않는 실패")
+    driver.press("잘못된 알림으로 표시")
+    assert world.store.last_result(rule.id, at("09:02"))["false_alarm_at"] and not world.last()["false_alarm_at"]
+    assert "모두 정상" in driver.texts()
+
+
 def test_checking_again_after_the_deadline(driver, world):
     world.rule("a*.csv", name="잠긴 봇")
     unlock = exclusive_handle(world.write("a.csv", rows(5), at("08:30")))

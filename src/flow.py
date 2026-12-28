@@ -349,12 +349,12 @@ def _is_again(waiting):
 
 
 def rule_status(store, rule, now, auto_on):
-    result = store.last_result(rule.id)
+    result, latest = engine.shown_result(store, rule, now), store.last_result(rule.id)
     skipped = datetime.fromisoformat(rule.skipped) if rule.skipped else None
-    if skipped and result and result["deadline"] >= skipped:
+    if skipped and latest and latest["deadline"] >= skipped:
         skipped = None  # judged again since
     not_judged = skipped and f"{deadline_text(skipped, now)} 마감은 판정하지 않습니다. 저장할 때 결과 파일이 이미 있었습니다."
-    start, deadline = engine.window(rule, result["deadline"] if result else None)
+    start, deadline = engine.window(rule, latest["deadline"] if latest else None)
     due = deadline_text(deadline, now)
     next_check = deadline_text(next_due(store, rule, now), now) if auto_on else "없음 (자동 점검 꺼짐)"
     waiting = store.waiting(rule.id) if start <= now else ""
