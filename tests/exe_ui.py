@@ -81,6 +81,7 @@ def start():
     app, main = Program([str(EXE), "--data-dir", DATA, "--task-name", TASK, "--shortcut-dir", str(menu),
                          "--text-size", str(args.text)], cwd=bot,
                         env={**os.environ, "QT_SCALE_FACTOR": str(scale / display)}), None
+    app.letters = scale / display * args.text / 100
     main = until(app.windows, "window opens")[0][0]
     time.sleep(0.6)
 
@@ -203,8 +204,9 @@ try:
     (late / "표_1.csv").write_bytes(b"")
     app.press(main, "지금 점검")
     until(lambda: all(text in app.text(main) for text in ("마감 전 문제", "새 파일이 생성되지 않았습니다", "확인 필요 2건")), "all of it is shown", 40)
-    app.press(main, "멈춘 봇,...")
+    app.press(main, "다음 문제...")
     under("멈춘 봇")
+    app.press(main, "멈춘 봇,...")
     shot("6 목록 문제")
     key(0x28)  # down
     under("다른 봇")
@@ -228,7 +230,8 @@ try:
     assert rows("SELECT value FROM settings WHERE key='theme'") == [("dark",)] * args.dark
     capture(main, shots / "7 다시 연 화면.png")
     print("ok   opened again with the same colors")
-    app.press(main, "매출,...")
+    app.press(main, "멈춘 봇,...")
+    key(0x23)  # End
     under("매출")
     app.press(main, "매출 수정")
     says("규칙 수정")

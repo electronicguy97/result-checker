@@ -40,6 +40,8 @@ while ($line = [Console]::In.ReadLine()) {
 
 
 class Program:
+    letters = 1  # how much larger or smaller than on this display: the bars above and below what scrolls are, too
+
     def __init__(self, command, **options):
         self.reader = subprocess.Popen([system_program(r"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile", "-Command", _READER],
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
@@ -108,12 +110,13 @@ class Program:
         """Scroll to the control if needed and click its middle."""
         rect = wintypes.RECT()
         u.GetWindowRect(hwnd, ctypes.byref(rect))
-        scale = u.GetDpiForWindow(hwnd) / 96
+        scale = u.GetDpiForWindow(hwnd) / 96 * self.letters
+        was = None
         for _ in range(12):
             _, _, (x, y, w, h), _, _ = self.find(hwnd, name)
             middle, low, high = y + h / 2, rect.top + 100 * scale, rect.bottom - 76 * scale
-            if low < middle < high or middle < low and middle < rect.top + 92 * scale and y > rect.top or (
-                    middle > high and y + h < rect.bottom):
+            if low < middle < high or y == was:  # in a bar, or at the end: it does not scroll
                 break
+            was = y
             self.scroll(hwnd, 2 if middle > high else -2)
         self.press_at(hwnd, x + w / 2, y + h / 2)
