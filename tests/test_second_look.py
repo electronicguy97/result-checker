@@ -357,7 +357,7 @@ def test_a_source_that_cannot_be_read_is_not_a_broken_result(world, source):
     if source == "gone":
         path.unlink()
     elif source == "broken":
-        path.write_bytes(b"broken")
+        world.write(path.name, b"broken", at("08:56"), world.other)
     else:
         release = exclusive_handle(path)
     try:
@@ -365,6 +365,63 @@ def test_a_source_that_cannot_be_read_is_not_a_broken_result(world, source):
         stays(world, "09:11", said=f"{NOT_SEEN} 결과.csv: 원본 파일을 확인하지 못했습니다.")
     finally:
         release()
+
+
+def compared(world, content=None):
+    """A result that passed against a source of 5 rows and then changed. Returns the source."""
+    source = world.write("원본.csv", rows(5), at("08:00"), world.other)
+    passed(world, "결과_1.csv", pattern="결과_*.csv", source=str(source))
+    world.write("결과_1.csv", rows(6) if content is None else content, at("08:55"))
+    return source
+
+
+SOURCE_LATER = "원본 파일이 마감 후에 수정되어 행 수를 비교하지 못했습니다."
+
+
+def test_a_source_changed_after_the_deadline_is_not_compared(world):
+    compared(world)
+    before = row(world)
+    world.write("원본.csv", rows(9), DEADLINE + timedelta(seconds=1), world.other)
+    stays(world, said=f"{NOT_SEEN} 결과_1.csv: {SOURCE_LATER}")
+    assert row(world) == {**before, "reason": row(world)["reason"]}
+    stays(world, "09:06")
+
+
+@pytest.mark.parametrize("content", [b"", rows(6) + "PENDING_DELIVERY_NOTICE"])
+def test_what_is_wrong_without_the_source_is_still_a_problem(world, content):
+    compared(world, content)
+    world.write("원본.csv", rows(9), DEADLINE + timedelta(seconds=1), world.other)
+    assert SOURCE_LATER not in becomes_a_problem(world, "결과_1.csv: ")
+
+
+def test_a_source_changed_up_to_the_deadline_is_compared(world):
+    compared(world)
+    world.write("원본.csv", rows(9), DEADLINE, world.other)
+    becomes_a_problem(world, "결과가 6행으로 원본 9행보다 적습니다.")
+
+
+def test_a_source_that_grows_does_not_judge_an_unchanged_result(world):
+    source = world.write("원본.csv", rows(5), at("08:00"), world.other)
+    passed(world, source=str(source))
+    before = row(world)
+    world.write("원본.csv", rows(9), at("08:58"), world.other)
+    stays(world)
+    assert row(world) == before
+
+
+def test_the_first_verdict_compares_with_the_source_of_now(world):
+    source = world.write("원본.csv", rows(9), at("09:00") + timedelta(seconds=30), world.other)
+    world.rule(source=str(source))
+    world.write("결과.csv", rows(6), at("08:50"))
+    [(state, reason)] = world.check(at("09:01"))
+    assert state == PROBLEM and "원본 9행보다" in reason
+
+
+def test_another_file_that_cannot_be_compared_leaves_it_open(world):
+    compared(world, b"")
+    world.write("결과_2.csv", rows(7), at("08:56"))
+    world.write("원본.csv", rows(9), DEADLINE + timedelta(seconds=1), world.other)
+    stays(world, said=f"{NOT_SEEN} 결과_2.csv: {SOURCE_LATER}")
 
 
 def test_a_password_is_no_damage(world):

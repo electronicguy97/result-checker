@@ -40,6 +40,7 @@ class Verdict:
     late: bool = False
     modified: datetime | None = None
     broken: bool = False  # unknown, because the file itself is damaged
+    final: bool = False  # unknown, and looking again cannot change that
 
 
 def when(moment, now):
@@ -110,12 +111,20 @@ def split_banned(banned):
     return False, list(banned)
 
 
-def _source_rows(rule):
+class _SourceChanged(Unreadable):
+    pass
+
+
+def _source_rows(rule, until=None):
     try:
-        data, _ = files.read_bytes(rule.source)
+        data, stat = files.read_bytes(rule.source)
+        if until and _mtime(stat) > until:
+            raise _SourceChanged("원본 파일이 마감 후에 수정되어 행 수를 비교하지 못했습니다.")
         rows = files.parse(data, files.kind_of(rule.source), rule.source_sheet).rows
     except Busy as e:
         raise Busy(f"원본 파일을 확인하지 못했습니다. {e}") from None
+    except _SourceChanged:
+        raise
     except Unreadable as e:
         raise Unreadable(f"원본 파일을 확인하지 못했습니다. {e}") from None
     except MissingSheet as e:
@@ -125,8 +134,9 @@ def _source_rows(rule):
     return rows
 
 
-def check_content(rule, data):
-    """Apply the content conditions to file bytes. Raises Busy or Unreadable when no verdict is possible."""
+def check_content(rule, data, source_until=None):
+    """Apply the content conditions to file bytes. Raises Busy or Unreadable when no verdict is possible.
+    A source changed after source_until is not compared with: how it was at that moment is not known."""
     verdict = Verdict("pass", "")
     problems, checked = [], verdict.checked
 
@@ -192,7 +202,7 @@ def check_content(rule, data):
     if rule.source and content.rows is not None:
         checked.append("원본 행 수 이상")
         try:
-            expected = _source_rows(rule)
+            expected = _source_rows(rule, source_until)
         except (Busy, Unreadable):
             if problems:  # already certain, with or without the source
                 return fail()
@@ -213,9 +223,9 @@ def _not_new(rule, known):
     return known if rule.check_new and not rule.allow_same else {}
 
 
-def _judge(rule, name, stat, before, deadline, known, passed=None):
+def _judge(rule, name, stat, before, deadline, known, passed=None, source_until=None):
     """The verdict on one file. known: the content that is not new. passed: a fingerprint, from before the rule was
-    perhaps edited to read the file in another way."""
+    perhaps edited to read the file in another way. source_until: see check_content."""
     if before.get(name) != stat:
         return Verdict("busy", f"{name}: 파일을 저장하는 중입니다.", file=name)
     try:
@@ -225,11 +235,12 @@ def _judge(rule, name, stat, before, deadline, known, passed=None):
         sha = files.fingerprint(data, rule.kind)
         if sha in known or passed and passed in (files.fingerprint(data, kind) for kind in ("file", "excel")):
             return Verdict("same", "", file=name, sha=sha)
-        verdict = check_content(rule, data)
+        verdict = check_content(rule, data, source_until)
     except Busy as e:
         return Verdict("busy", f"{name}: {e}", file=name)
     except Unreadable as e:
-        return Verdict("unknown", f"{name}: {e}", file=name, broken=isinstance(e, files.Broken))
+        return Verdict("unknown", f"{name}: {e}", file=name, broken=isinstance(e, files.Broken),
+                       final=isinstance(e, _SourceChanged))
     verdict.file, verdict.sha, verdict.modified = name, sha, _mtime(stat)
     if verdict.outcome == "pass":
         rows = "" if verdict.rows is None else f", {verdict.rows:,}행"
@@ -438,7 +449,7 @@ def _second_verdict(store, rule, last, before):
     same_name = {os.path.normcase(name): name for name in [*before, *current]}
     accepted = same_name.get(os.path.normcase(last["file"]))
     if accepted in current:
-        found = _judge(rule, accepted, current[accepted], before, deadline, {}, last["sha"])
+        found = _judge(rule, accepted, current[accepted], before, deadline, {}, last["sha"], deadline)
         if found.outcome in ("same", "busy"):  # while it is busy its content, which may be the same, is not known
             return found, found.outcome == "busy"
         if _mtime(current[accepted]) > deadline:
@@ -446,7 +457,7 @@ def _second_verdict(store, rule, last, before):
         if found.outcome == "pass" and (found.modified <= start or found.sha in _not_new(rule, known)):
             return replace(found, outcome="older"), False  # to accept it would make it an old one tomorrow
         if found.outcome != "fail" and not found.broken:
-            return found, found.outcome != "pass"
+            return found, found.outcome != "pass" and not found.final
     elif accepted:  # there ten seconds ago: perhaps about to be replaced
         return Verdict("busy", f"{accepted}: 파일이 없어졌습니다."), True
     else:
@@ -455,8 +466,8 @@ def _second_verdict(store, rule, last, before):
     unsure = False
     for name in sorted(current, key=lambda n: current[n][1], reverse=True):
         if name != accepted and start < _mtime(current[name]) <= deadline:
-            other = _judge(rule, name, current[name], before, deadline, _not_new(rule, known))
-            if other.outcome == "pass":
+            other = _judge(rule, name, current[name], before, deadline, _not_new(rule, known), source_until=deadline)
+            if other.outcome == "pass" or other.final:
                 return other, False
             unsure = unsure or other.outcome in ("busy", "unknown") and not other.broken
     return found, unsure
