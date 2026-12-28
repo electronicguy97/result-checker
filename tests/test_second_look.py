@@ -1095,9 +1095,9 @@ def test_notifications_do_not_use_up_the_five_minutes(world, monkeypatch, taking
         assert [found for found, _ in world.check(at("09:11"))] == [PROBLEM]
 
 
-@pytest.mark.parametrize("when,done", [("09:04", False), ("09:05", True)])
+@pytest.mark.parametrize("when,done", [("09:04", False), ("09:09", False), ("09:10", True)])
 def test_notifications_do_not_use_up_the_ten_minutes(world, monkeypatch, when, done):
-    """A second look without its turn is given up only ten minutes after the deadline, notifications not counted."""
+    """After them a second look without its turn is given up only by a check that begins ten minutes after the deadline."""
     check = many_missing(world, 5, 8)
     with monkeypatch.context() as patch:
         one_takes(world, patch, 5.5 * 60)
@@ -1105,7 +1105,7 @@ def test_notifications_do_not_use_up_the_ten_minutes(world, monkeypatch, when, d
     assert world.time > at("09:10"), "with the notifications it is past that"
     after = world.store.last_result(rule.id)
     assert ("시간이 모자랐습니다" in after["reason"]) == done and (world.store.second_look_at(rule.id) is not None) == done
-    assert [state for state, _ in world.check(at("09:14"))] == ([] if done else [PROBLEM])
+    assert [state for state, _ in world.check(at("09:19"))] == ([] if done else [PROBLEM])
 
 
 @pytest.mark.parametrize("when,state", [(at("09:14") + timedelta(seconds=40), PROBLEM), (at("09:15"), NORMAL)])
@@ -1185,8 +1185,8 @@ def test_a_rule_edited_during_a_notification_is_left_to_the_next_check(world):
 # --- a check every five minutes, but not while another one runs ------------------------------------
 
 def every_five_minutes(world, first, notice=0, until="09:30"):
-    """What Task Scheduler does: a check that would begin while another runs is left out, and after 15 minutes a check is
-    stopped. Every notification takes so many seconds. Returns when they began, and how long they took."""
+    """What Task Scheduler does: a check that would begin while another runs is left out, and after 15 minutes, just when
+    the next one would begin, a check is stopped. Every notification takes so many seconds. Returns when they began, and how long they took."""
     slot, runs, sleep, end = at(first), [], world.sleep, None
 
     def sleeping(seconds):
@@ -1200,7 +1200,7 @@ def every_five_minutes(world, first, notice=0, until="09:30"):
         world.sleep(notice)
     world.sleep = sleeping
     while slot < at(until):
-        if world.time <= slot:
+        if world.time < slot:
             world.time, end = slot, slot + timedelta(minutes=15)
             try:
                 engine.run_check(world.store, world, notify)
@@ -1324,3 +1324,22 @@ def test_a_long_check_without_new_problems_gets_to_every_rule(world, monkeypatch
     monkeypatch.setattr(engine, "evaluate", slowly)
     every_five_minutes(world, "09:01", notice, until="09:02")
     assert looked == ["가", "나", "다", "라"]
+
+
+def test_a_file_that_takes_minutes_does_not_take_the_others_along(world, monkeypatch):
+    """The check is stopped while it looks at that file. What it found is said by then, and what it did not reach, a
+    deadline of 09:05 included, is judged as in time by the next check, which begins after 09:20."""
+    many_missing(world, 20, 8)
+    for name, time in (("오래", "09:00"), ("뒤", "09:00"), ("다음", "09:05")):
+        world.rule(f"{name}_*.csv", name=name, at=at("08:46"), time=time)
+    judge = engine.evaluate
+
+    def slowly(rule, start, *args):
+        if start < DEADLINE:
+            world.sleep({"오래": 400}.get(rule.name, 25 if rule.name.startswith("없음") else 0))
+        return judge(rule, start, *args)
+    monkeypatch.setattr(engine, "evaluate", slowly)
+    runs = every_five_minutes(world, "09:01", 8)
+    assert runs[0] == ("09:01", 900) and runs[1][0] == "09:21"
+    assert told(world) == [1] * 23 and {world.last(rule)["state"] for rule in world.store.rules()[1:]} == {PROBLEM}
+    assert NOT_SEEN in world.last(world.store.rules()[0])["reason"], "that file took the time of the second look again"
