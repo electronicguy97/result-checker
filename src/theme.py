@@ -1,6 +1,11 @@
-"""Every color, text style and picture of the window, by name. The values come from design/design.md, section 5."""
+"""Every color, text style and picture of the window, by name. The size of the texts and the contrast theme come from
+Windows; both are only read."""
 
+import ctypes
 import os
+import re
+import winreg
+from ctypes import wintypes
 from functools import lru_cache
 
 from PySide6.QtCore import QByteArray, QRectF, Qt
@@ -20,6 +25,7 @@ COLORS = {  # name: (light, dark)
     "line": ("#DDE1E8", "#303947"),
     "edge": ("#7C8798", "#7D8BA1"),
     "field": ("#FFFFFF", "#171C25"),
+    "row_on": ("#E6E9EE", "#2E3846"),
     "primary": ("#14213D", "#E6ECF5"),
     "primary_hover": ("#24365E", "#FFFFFF"),
     "primary_press": ("#0C1529", "#C6D0DF"),
@@ -32,12 +38,6 @@ COLORS = {  # name: (light, dark)
     "focus": ("#14213D", "#FFFFFF"),
     "selection": ("#14213D", "#E6ECF5"),
     "scroll": ("#7C8798", "#7D8BA1"),
-    "band": ("#14213D", "#2B3A57"),
-    "band_line": ("#14213D", "#7D8BA1"),
-    "on_band": ("#FFFFFF", "#FFFFFF"),
-    "on_band_sub": ("#D5DBE6", "#C9D3E3"),
-    "band_button": ("#FFFFFF", "#E6ECF5"),
-    "on_band_button": ("#14213D", "#12161D"),
     "ok": ("#0B6B3A", "#63CE92"),
     "bad": ("#B42318", "#FF9A8F"),
     "bad_bg": ("#FDEEEC", "#3A1D1D"),
@@ -45,33 +45,83 @@ COLORS = {  # name: (light, dark)
     "unknown_bg": ("#FFF3DC", "#35280F"),
     "on_status": ("#FFFFFF", "#12161D"),
 }
-STYLES = {  # name: (size, line height, weight)
-    "hero": (36, 47, 700),
-    "title": (30, 39, 700),
-    "section": (18, 25, 700),
-    "number": (20, 28, 600),
-    "lead": (17, 26, 400),
-    "big": (17, 26, 600),
-    "body": (15, 23, 400),
-    "button": (15, 23, 600),
-    "strong": (15, 23, 700),
-    "state": (14, 21, 700),
-    "small_button": (14, 21, 600),
+# With a contrast theme of Windows the names stand for these colors of Windows instead (the numbers of GetSysColor).
+_WINDOW, _WINDOWTEXT, _HIGHLIGHT, _HIGHLIGHTTEXT, _GRAYTEXT = 5, 8, 13, 14, 17
+_SYSTEM = {**dict.fromkeys(COLORS, _WINDOW), **dict.fromkeys(
+    ("text", "sub", "line", "edge", "focus", "scroll", "ok", "bad", "unknown"), _WINDOWTEXT), **dict.fromkeys(
+    ("primary", "primary_hover", "primary_press", "row_on", "selection"), _HIGHLIGHT),
+    "on_primary": _HIGHLIGHTTEXT, "on_disabled": _GRAYTEXT}
+STYLES = {  # name: (size, line height, weight), before the text size of Windows
+    "title": (18, 24, 700),
+    "name": (16, 22, 600),
+    "body": (14, 20, 400),
+    "strong": (14, 20, 600),
+    "name_row": (14, 20, 700),
     "small": (13, 20, 400),
-    "small_strong": (13, 20, 700),
 }
 FAMILY = "Pretendard"  # Qt takes missing letters from Windows fonts; naming one here costs half a second at the start
 _SVG_COLORS = {"#4A5568": "sub", "#0B6B3A": "ok", "#B42318": "bad", "#8A4B00": "unknown", "#fff": "on_status"}
 
-_now = {"theme": LIGHT}
+_now = {"theme": LIGHT, "scale": 100, "contrast": None}
 
+
+# --- what Windows says ---------------------------------------------------------
+
+def windows_text_size():
+    """The text size of Windows' accessibility settings in percent."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Accessibility") as key:
+            value = winreg.QueryValueEx(key, "TextScaleFactor")[0]
+    except OSError:
+        return 100
+    return min(max(value, 100), 225) if isinstance(value, int) else 100
+
+
+class _HighContrast(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwFlags", wintypes.DWORD), ("lpszDefaultScheme", wintypes.LPWSTR)]
+
+
+def windows_contrast():
+    """{number of GetSysColor: color} of the contrast theme, or None when there is none."""
+    user32, found = ctypes.WinDLL("user32"), _HighContrast(cbSize=ctypes.sizeof(_HighContrast))
+    if not user32.SystemParametersInfoW(0x42, found.cbSize, ctypes.byref(found), 0) or not found.dwFlags & 1:
+        return None
+    user32.GetSysColor.restype = wintypes.DWORD
+    colors = {}
+    for number in (_WINDOW, _WINDOWTEXT, _HIGHLIGHT, _HIGHLIGHTTEXT, _GRAYTEXT):
+        value = user32.GetSysColor(number)
+        colors[number] = QColor(value & 255, value >> 8 & 255, value >> 16 & 255).name()
+    return colors
+
+
+# --- now ------------------------------------------------------------------------
 
 def current():
     return _now["theme"]
 
 
+def contrast():
+    """Whether the colors are those of a contrast theme of Windows."""
+    return _now["contrast"] is not None
+
+
+def scale():
+    """How many times larger than usual the texts are."""
+    return _now["scale"] / 100
+
+
+def px(size):
+    """A size that grows with the texts."""
+    return round(size * scale())
+
+
+def high(style="body"):
+    """The height of one line."""
+    return px(STYLES[style][1])
+
+
 def hex_of(name):
-    return COLORS[name][current() == DARK]
+    return _now["contrast"][_SYSTEM[name]] if contrast() else COLORS[name][current() == DARK]
 
 
 def color(name):
@@ -89,20 +139,26 @@ def load_fonts():
         QFontDatabase.addApplicationFont(_asset("fonts", f"Pretendard-{weight}.ttf"))
 
 
-@lru_cache(None)
 def font(style):
+    return _font(style, _now["scale"])
+
+
+def metrics(style):
+    return _metrics(style, _now["scale"])
+
+
+@lru_cache(None)
+def _font(style, _):
     size, _, weight = STYLES[style]
     made = QFont(FAMILY)
-    made.setPixelSize(size)
+    made.setPixelSize(px(size))
     made.setWeight(QFont.Weight(weight))
-    if size >= 30:
-        made.setLetterSpacing(QFont.PercentageSpacing, 98)
     return made
 
 
 @lru_cache(None)
-def metrics(style):
-    return QFontMetricsF(font(style))
+def _metrics(style, scale):
+    return QFontMetricsF(_font(style, scale))
 
 
 @lru_cache(None)
@@ -111,23 +167,41 @@ def _svg(name):
         return f.read()
 
 
-@lru_cache(None)
-def _renderer(name, theme, ink):
-    text = _svg(name).replace("#14213D", hex_of(ink))
-    for old, new in _SVG_COLORS.items():
-        text = text.replace(old, hex_of(new))
-    return QSvgRenderer(QByteArray(text.encode()))
+@lru_cache(256)
+def _renderer(name, colors):
+    new = dict(colors)
+    return QSvgRenderer(QByteArray(re.sub("#[0-9A-Za-z]+", lambda old: new[old[0]], _svg(name)).encode()))
 
 
-def draw_icon(painter, name, x, y, size, ink="text"):
-    _renderer(name, current(), ink).render(painter, QRectF(x, y, size, size))
+def draw_icon(painter, name, x, y, size, ink="text", chosen=False):
+    """ink is for the plain pictures; those of the states have their own colors. chosen: in the chosen row of the table,
+    where a contrast theme has only two colors."""
+    names = {**_SVG_COLORS, "#14213D": ink}
+    if chosen and contrast():
+        names = {old: "row_on" if new == "on_status" else "on_primary" for old, new in names.items()}
+    _renderer(name, tuple((old, hex_of(new)) for old, new in names.items())).render(painter, QRectF(x, y, size, size))
 
 
 def use(name):
     """Show the whole program in this theme, title bar and message boxes included."""
     _now["theme"] = name if name == DARK else LIGHT
+    _apply()
+
+
+def follow_windows():
+    """Take over the text size and the contrast theme of Windows. Returns whether one of them changed."""
+    now = {"scale": windows_text_size(), "contrast": windows_contrast()}
+    if all(_now[key] == value for key, value in now.items()):
+        return False
+    _now.update(now)
+    _apply()
+    return True
+
+
+def _apply():
     app = QApplication.instance()
-    app.styleHints().setColorScheme(Qt.ColorScheme.Dark if name == DARK else Qt.ColorScheme.Light)
+    app.styleHints().setColorScheme(Qt.ColorScheme.Unknown if contrast() else
+                                    Qt.ColorScheme.Dark if current() == DARK else Qt.ColorScheme.Light)
     palette = QPalette()
     for role, token in (
             (QPalette.Window, "bg"), (QPalette.WindowText, "text"), (QPalette.Base, "field"), (QPalette.Text, "text"),
@@ -135,25 +209,29 @@ def use(name):
             (QPalette.HighlightedText, "on_primary"), (QPalette.PlaceholderText, "sub")):
         palette.setColor(role, color(token))
     app.setPalette(palette)
-    app.setStyleSheet(_SHEET.format(**{token: hex_of(token) for token in COLORS}))
+    app.setStyleSheet(_SHEET.format(**{token: hex_of(token) for token in COLORS}, size=px(STYLES["body"][0]),
+                                    field_high=high() + 10, item=high() + 6))
 
 
 # Only for what Qt draws itself: typing fields, lists, scroll bars and message boxes. widgets.py paints the rest.
+# A field and a button are 32 high: one line, 5 above and below it and the border.
 _SHEET = """
-* {{ font-family: Pretendard; font-size: 15px; }}
+* {{ font-family: Pretendard; font-size: {size}px; }}
 QLineEdit, QPlainTextEdit {{
-  color: {text}; background: {field}; border: 1px solid {edge}; border-radius: 8px; padding: 0 10px;
+  color: {text}; background: {field}; border: 1px solid {edge}; border-radius: 4px; padding: 0 10px;
   selection-background-color: {selection}; selection-color: {on_primary}; }}
-QLineEdit {{ height: 38px; }}
+QLineEdit {{ height: {field_high}px; }}
 QPlainTextEdit {{ padding: 6px 6px; }}
-QListWidget {{ color: {text}; background: {soft}; border: 0; border-radius: 8px; padding: 6px; outline: 0; }}
-QListWidget::item {{ height: 26px; }}
-QListWidget::item:selected {{ color: {text}; background: {button_press}; }}
+QListWidget {{ color: {text}; background: {field}; border: 1px solid {edge}; border-radius: 4px; padding: 5px; outline: 0; }}
+QListWidget::item {{ height: {item}px; }}
+QListWidget::item:selected {{ color: {text}; background: {field}; }}
 QComboBox {{ combobox-popup: 0; }}
 QComboBox QAbstractItemView {{
   color: {text}; background: {toast}; border: 1px solid {edge}; outline: 0; padding: 4px;
   selection-background-color: {primary}; selection-color: {on_primary}; }}
-QComboBox QAbstractItemView::item {{ min-height: 30px; padding: 0 8px; }}
+QComboBox QAbstractItemView::item {{ min-height: {field_high}px; padding: 0 8px; }}
+QTableView {{ background: transparent; border: 0; outline: 0; }}
+QHeaderView {{ background: transparent; border: 0; }}
 QScrollArea, QScrollArea > QWidget > QWidget#body {{ background: transparent; border: 0; }}
 QScrollBar {{ background: transparent; border: 0; }}
 QScrollBar:vertical {{ width: 12px; }}
@@ -166,8 +244,8 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QMessageBox {{ background: {bg}; }}
 QMessageBox QLabel {{ color: {text}; }}
 QMessageBox QPushButton {{
-  color: {text}; background: {button}; border: 1px solid {edge}; border-radius: 8px;
-  min-height: 34px; min-width: 60px; padding: 0 14px; font-weight: 600; }}
+  color: {text}; background: {button}; border: 1px solid {edge}; border-radius: 4px;
+  min-height: {field_high}px; min-width: 60px; padding: 0 12px; font-weight: 600; }}
 QMessageBox QPushButton:hover {{ background: {button_hover}; }}
 QMessageBox QPushButton:pressed {{ background: {button_press}; }}
 QMessageBox QPushButton:focus {{ border: 2px solid {focus}; }}

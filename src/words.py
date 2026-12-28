@@ -1,7 +1,7 @@
 """Every text of the window. flow.py has the questions and advice, engine.py and files.py the reasons they save."""
 
 # everywhere
-VERSION = "0.1.1"  # shown in the title of the window; the only place where it is written
+VERSION = "0.2.0"  # shown in the title of the window; the only place where it is written
 CANCEL = "취소"
 OK = "확인"
 ERROR = (
@@ -11,47 +11,34 @@ THEMES = "화면 색"
 LIGHT = "밝게"
 DARK = "어둡게"
 NONE = "없음"
-STEP_FILE = "파일 선택"
-STEP_WHEN = "마감"
-STEP_SAVE = "저장"
 
-# automatic checking, at the top right
+# automatic checking, at the bottom
 AUTO_SWITCHING = "변경 중입니다"
 AUTO_STALLED = "점검이 중단되었습니다"
 AUTO_STARTING = "첫 점검 중입니다"
 AUTO_ON = "창을 닫아도 5분마다 점검합니다"
 
-# first page
+# the list without rules
 TO_LIST = "목록"
-HERO = "AI 봇 결과 파일 점검"
-HERO_DETAIL = (
-    "정한 시각까지 새 파일이 없거나 비어 있으면\n"
-    "Windows 알림으로 알립니다.")
+HERO_DETAIL = "정한 시각까지 새 파일이 없거나 비어 있으면 Windows 알림으로 알립니다."
 PICK_FILE = "결과 파일 선택"
+WHICH_FILES = "매일 또는 매주 새로 만들거나 덮어쓰는 파일을 선택하세요. 예: 매출_2026-01-14.xlsx, 주문정리.csv"
+WRONG_FILES = "계약서처럼 한 번만 만드는 파일은 마감마다 \"문제 있음\"으로 표시됩니다."
 READ_ONLY = "파일을 읽기만 하며 외부로 전송하지 않습니다."
-DEMO = "알림 예시"
-DEMO_RULE = "매출 보고서"
-DEMO_WHEN = "평일 09:00 마감"
-DEMO_FOLDER = "폴더에 새 파일이 없을 때"
-DEMO_TOAST = "문제 있음: 매출 보고서"
-DEMO_REASON = "09:00까지 새 파일이 생성되지 않았습니다."
-GOOD_FILES = "점검할 수 있는 파일", (("매출_2026-01-14.xlsx", "매일 새로 생김"), ("주문정리.csv", "매주 덮어씀"))
-WRONG_FILES = "맞지 않는 파일 (마감마다 문제로 표시됨)", (("계약서_최종.docx", "한 번만 만듦"), ("내 가계부.xlsx", "직접 편집"))
 
-# step 2: the deadline
+# the rule: the deadline
 MISSING_SHEET = "'{name}' 시트가 없습니다."
 NOT_READ = "파일을 읽지 못했습니다."
 DELETE_RULE = "규칙 삭제"
 BACK = "이전"
 NEXT = "다음"
+FOLD = "접기"
 EDIT_TITLE = "규칙 수정"
 SETUP_TITLE = "마감 설정"
 OTHER_FILE = "다른 파일 선택"
-MORE = "추가 설정(선택)"
 OPAQUE_FILE = "내용을 점검할 수 없는 형식입니다. 파일 유무, 빈 파일, 새 파일 여부만 점검합니다."
 TEXT_FILE = "텍스트 파일"
 TABLE_FILE = "{rows:,}행, 열: {columns}"
-CHOSEN = "선택한 파일"
 EVERY_DAY = "매일"
 WEEKDAYS = "평일만"
 DAYS = "요일"
@@ -67,7 +54,7 @@ DELETE_QUESTION = "'{name}' 규칙을 삭제하시겠습니까?"
 DELETE_DETAIL = "삭제한 규칙은 복구할 수 없으며 점검과 알림이 중지됩니다. 결과 파일과 점검 기록은 삭제되지 않습니다."
 DELETE = "삭제"
 
-# step 2: file name and kind
+# the rule: file name and kind
 RULE_NAME = "규칙 이름"
 FILE_NAME = "파일 이름"
 FILE_NAME_HELP = "날짜처럼 매번 바뀌는 부분만 *로 입력합니다. 봇이나 팀을 구분하는 숫자는 그대로 둡니다."
@@ -78,12 +65,12 @@ NAME_DOUBTS = {
 KIND = "종류"
 SHEET = "점검할 시트"
 MATCHES = "이름 조건에 맞는 파일"
-NAMES_NOTE = "{name}, 파일 {n:,}개"
+NAMES_NOTE = "{pattern}, 파일 {n:,}개"
 SHEET_NOTE = ", '{sheet}' 시트"
 MATCHES_COUNT = "이름 조건에 맞는 파일 {n:,}개"
 NO_FOLDER = "폴더를 열 수 없습니다."
 
-# step 2: the interval
+# the rule: the interval
 INTERVAL_USUAL = "지난 마감 {hours}시간 후부터 (기본)"
 INTERVAL_OWN = "마감"
 INTERVAL_NAME = "마감 전 시간"
@@ -92,7 +79,7 @@ INTERVAL_HELP = (
     "기본 설정에서는 마감 후 {hours}시간 안에 수정된 파일을 지난 마감의 늦은 결과로 처리하고 다음 마감에서 제외합니다. 시간을 직접 입력하면 "
     "입력한 시간부터 수정된 파일을 모두 점검합니다.")
 
-# step 2: what counts as a problem
+# the rule: what counts as a problem
 CHECK_NEW = "새 파일이 없으면 문제로 표시"
 ALLOW_SAME = "내용이 이전과 같아도 새 파일로 인정"
 CHECK_EMPTY = "빈 파일이면 문제로 표시"
@@ -122,7 +109,7 @@ PUSH_TITLE = "외부 알림"
 PUSH = "봇이 휴대폰, 메신저, 메일로도 알림을 보냄"
 PUSH_HELP = "외부 알림의 도착 여부는 확인할 수 없어 목록에 \"도착: 확인 불가\"로 표시합니다."
 
-# step 3: save
+# before saving
 CONFIRM_TITLE = "저장 전 확인"
 CHANGE = "변경"
 NAME_ROW = "이름"
@@ -140,10 +127,11 @@ TRY_ROW = "미리 점검"
 TRY_AGAIN = "다시 점검"
 NO_CONDITIONS = "설정한 조건이 없습니다."
 LIMITS_TITLE = "유의 사항"
-LIMITS = (
-    "PC가 꺼져 있으면 점검과 알림이 실행되지 않습니다. 다시 켜면 놓친 마감을 점검합니다.\n"
-    "매일 {time}에 \"점검 중\" 알림을 보냅니다. 이 알림이 오지 않으면 프로그램을 열어 상태를 확인하세요.\n"
-    "방해 금지 설정에 따라 Windows 알림이 표시되지 않을 수 있습니다. 점검 결과는 목록에서 확인할 수 있습니다.")
+LIMIT_OFF = "PC가 꺼져 있으면 점검과 알림이 실행되지 않습니다. 다시 켜면 놓친 마감을 점검합니다."
+LIMIT_ALIVE = "매일 {time}에 \"점검 중\" 알림을 보냅니다."
+LIMIT_SILENT = "이 알림이 오지 않으면 프로그램을 열어 상태를 확인하세요."
+LIMIT_QUIET = "방해 금지 설정에 따라 Windows 알림이 표시되지 않을 수 있습니다. 점검 결과는 목록에서 확인할 수 있습니다."
+LIMITS = f"{LIMIT_OFF}\n{LIMIT_ALIVE} {LIMIT_SILENT}\n{LIMIT_QUIET}"
 ALREADY_ON = "자동 점검이 켜져 있습니다. 저장하면 이 규칙도 점검합니다."
 SAVE = "저장"
 SAVE_ONLY = "저장만 하기"
@@ -166,12 +154,25 @@ TURN_ON = "자동 점검 켜기"
 STALLED_TITLE = "자동 점검 중단됨"
 STALLED_DETAIL = "15분 넘게 점검하지 못했습니다. 아래는 이전 점검 결과입니다."
 TURN_ON_AGAIN = "자동 점검 다시 켜기"
+NEW_LOOK = "새로 확인이 필요합니다: {names}"
+AND_MORE = "{name} 외 {n}건"
+SHOW = "보기"
+SHOW_NEW = "새 확인 필요 {n}건 보기"
 NOTICES_OFF = "Windows 설정에서 알림이 꺼져 있습니다. 문제가 있어도 알림이 표시되지 않습니다."
 CHECK_NOW = "지금 점검"
 CHECKING = "점검 중..."
 ADD_RULE = "규칙 추가"
-WAITING_COUNT = "대기 중 {n}건"
-NORMAL_COUNT = "정상 {n}건"
+RULE = "규칙"
+STATE = "상태"
+RESULT = "결과"
+NEXT_PROBLEM = "다음 문제"
+NEXT_ITEM = "다음 항목"
+PROBLEM_OF = "확인 필요 {n}건 중 {i}번째"
+ITEM_OF = "확인할 항목 {n}건 중 {i}번째"
+ITEMS = "확인할 항목 {n}건"
+ONE_OF = " ({i}/{n})"
+ALL_OF = " ({n}건)"
+OPEN_NOTICES = "알림 설정 열기"
 OPEN_FOLDER = "폴더 열기"
 EDIT = "수정"
 NOTE = "참고"
@@ -185,27 +186,30 @@ UNMARK = "표시 취소"
 TO_DO = "조치"
 DUE = "{when} 마감 예정"
 
-# settings, at the end of the list
-SETTINGS = "알림 설정"
-ALIVE_NOTE = "매일 {time} \"점검 중\" 알림"
+# settings
+SETTINGS = "설정"
+CONTRAST = "Windows 대비 테마를 사용하는 중입니다."
+ALIVE = "\"점검 중\" 알림"
 ALIVE_TIME = "\"점검 중\" 알림 시각"
+NOTICES = "Windows 알림"
+CHECKING_ROW = "자동 점검"
+LICENSE_ROW = "사용권"
 LICENSES = "라이선스 보기"
 QT = "이 프로그램은 Qt(LGPLv3)를 사용합니다. 글꼴은 Pretendard(SIL OFL 1.1)입니다."
 
 SHORTCUT_ADDED = "시작 메뉴에 \"결과 확인 도구\"를 추가했습니다. 놓친 알림이 알림 센터에 남습니다."
 SHORTCUT_HELP = "자동 점검을 켜면 시작 메뉴에 \"결과 확인 도구\"가 추가되고, 끄면 삭제됩니다."
 
-# the answer above the list
+# the answer above the list, and the last check at the bottom
 LAST = "마지막 점검 {when}"
 NEVER = "점검 기록 없음"
 NO_RULES = "등록된 규칙 없음"
-NO_RULES_DETAIL = "\"규칙 추가\"를 눌러 점검할 파일을 선택하세요."
 NEVER_DETAIL = "자동 점검을 켜거나 \"지금 점검\"을 누르세요."
 OLD = "이전 점검 결과"
 SINCE = "{when} 이후 점검하지 않았습니다."
 LOOK = "확인 필요 {n}건"
 ALL_NORMAL = "모두 정상"
-ALL_NORMAL_DETAIL = "설정한 조건을 모두 충족합니다. 내용의 정확성은 판단하지 않습니다. {last}"
+ALL_NORMAL_DETAIL = "설정한 조건을 모두 충족합니다. 내용의 정확성은 판단하지 않습니다."
 ALL_WAITING = "첫 마감 대기 중"
 ALL_WAITING_DETAIL = "가장 빠른 마감은 {when}입니다."
 NOTHING = "확인 필요 없음"
@@ -215,6 +219,7 @@ EARLY = "마감 전 문제"
 FALSE_ALARMS = "잘못된 알림"
 OTHER_KIND_FILE = "다른 종류의 파일일 수 있습니다: {file}"
 OTHER_KIND = "파일 이름 확인"
+MARKED_ROW = "잘못된 알림으로 표시됨. {reason}"
 TODAY = "오늘"
 YESTERDAY = "어제"
 TOMORROW = "내일"

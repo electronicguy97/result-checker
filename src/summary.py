@@ -1,6 +1,8 @@
 """The one-line answers the window gives on top of flow.py. No window code and no verdicts."""
 
+import os
 from datetime import datetime
+from fnmatch import fnmatch
 from statistics import median
 
 import engine
@@ -20,9 +22,13 @@ def day_when(moment, now):
 
 # --- the list --------------------------------------------------------------
 
+GROUPS = ("look", "early", "odd", "marked", "waiting", "normal")  # from the top of the list
+ASKING = ("early", "odd")  # what is looked through when nothing is confirmed
+
+
 def group(status):
-    """Where the list puts a rule: look (confirmed), early (not confirmed yet), marked, odd (normal, but perhaps the
-    file of another bot), waiting or normal."""
+    """Where the list puts a rule: look (confirmed), early (not confirmed yet), odd (normal, but perhaps the file of
+    another bot), marked, waiting or normal."""
     if status.phase:
         return "early" if status.phase == flow.EARLY else "waiting"
     if status.state in (PROBLEM, UNKNOWN):
@@ -32,20 +38,52 @@ def group(status):
     return "normal" if status.state == NORMAL else "waiting"
 
 
+def in_order(items):
+    """The rules as the list shows them. items: [(rule, status, next deadline)] in the order in which they were made."""
+    return sorted(items, key=lambda item: (GROUPS.index(name := group(item[1])),
+                                           name == "look" and item[1].state == UNKNOWN))
+
+
+def _without_name(rule, reason):
+    """The reason without the file name before it, but only where that certainly is one."""
+    name, colon, rest = reason.partition(": ")
+    is_name = colon and ". " not in name and os.path.splitext(name)[1] and fnmatch(name, rule.pattern)
+    return rest if is_name else reason
+
+
+def result_texts(rule, status, due, now, auto_on):
+    """(what the list says about a rule on one line, the same with nothing left out to be read aloud)"""
+    kind, reason = group(status), status.reason
+    if kind in ("waiting", "normal"):
+        if status.phase:
+            pass
+        elif status.state is None and status.waiting:
+            reason = status.waiting
+        elif status.state is None and not status.note and auto_on and not rule.skipped:
+            reason = W.DUE.format(when=day_when(due, now))
+        return reason.replace("\n", " "), reason
+    if kind == "odd":
+        text = f"{W.OTHER_KIND}: {W.OTHER_KIND_FILE.format(file=status.other_kind)}"
+        return text, text
+    frame = {"early": W.EARLY + ": {reason}", "marked": W.MARKED_ROW}.get(kind, "{reason}")
+    return tuple(frame.format(reason=text) for text in (_without_name(rule, reason).replace("\n", " "), reason))
+
+
 def headline(statuses, state, last_check, first_due, now):
     """(title, detail) that answer "is everything all right?". first_due is the earliest deadline to come."""
-    last = W.LAST.format(when=day_when(last_check, now)) if last_check else W.NEVER
     if not statuses:
-        return W.NO_RULES, W.NO_RULES_DETAIL
-    if state == "off":
-        if not last_check:
-            return W.NEVER, W.NEVER_DETAIL
-        return W.OLD, W.SINCE.format(when=day_when(last_check, now))
-    if state == "stalled":
-        return W.OLD, last
+        return W.NO_RULES, ""
+    if state == "off" and not last_check:
+        return W.NEVER, W.NEVER_DETAIL
     groups = [group(s) for s in statuses]
-    look, early, marked, odd, waiting, normal = map(
-        groups.count, ("look", "early", "marked", "odd", "waiting", "normal"))
+    look, early, odd, marked, waiting, normal = map(groups.count, GROUPS)
+
+    def counts():
+        return ", ".join(W.COUNT.format(name=name, n=n) for name, n in (
+            (W.EARLY, early), (W.OTHER_KIND, odd), (NORMAL, normal), (W.WAITING, waiting), (W.FALSE_ALARMS, marked)) if n)
+    if state in ("off", "stalled"):
+        found = ", ".join(filter(None, (look and W.LOOK.format(n=look), counts())))
+        return W.OLD, found if state == "stalled" else f"{found}. " + W.SINCE.format(when=day_when(last_check, now))
     late = [s.word for s in statuses if s.phase in (flow.AGAIN, flow.OVERDUE)]
     if look:
         title = W.LOOK.format(n=look)
@@ -57,14 +95,12 @@ def headline(statuses, state, last_check, first_due, now):
     elif odd:
         title, odd = W.COUNT.format(name=W.OTHER_KIND, n=odd), 0
     elif normal == len(statuses):
-        return W.ALL_NORMAL, W.ALL_NORMAL_DETAIL.format(last=last)
+        return W.ALL_NORMAL, W.ALL_NORMAL_DETAIL
     elif waiting == len(statuses):
         return W.ALL_WAITING, W.ALL_WAITING_DETAIL.format(when=day_when(first_due, now))
     else:
         title = W.NOTHING
-    counts = ", ".join(W.COUNT.format(name=name, n=n) for name, n in (
-        (W.EARLY, early), (W.OTHER_KIND, odd), (NORMAL, normal), (W.WAITING, waiting), (W.FALSE_ALARMS, marked)) if n)
-    return title, f"{counts}, {last}" if counts else last
+    return title, counts()
 
 
 # --- making a rule -----------------------------------------------------------
