@@ -61,6 +61,7 @@ def winver():
 
 class Now:
     now = staticmethod(datetime.now)
+    monotonic = staticmethod(time.monotonic)
     sleep = staticmethod(lambda _: None)
 
 

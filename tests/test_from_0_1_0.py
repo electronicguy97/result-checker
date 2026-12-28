@@ -35,6 +35,7 @@ import engine
 from store import Store
 class Clock:
     now = staticmethod(lambda: datetime.fromisoformat(sys.argv[3]))
+    monotonic = staticmethod(lambda: 0)
     sleep = staticmethod(lambda seconds: None)
 print(json.dumps([[rule.name, state, reason] for rule, state, reason in engine.run_check(Store(sys.argv[2]), Clock)]))
 """

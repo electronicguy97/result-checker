@@ -67,6 +67,9 @@ class World:
     def now(self):
         return self.time
 
+    def monotonic(self):
+        return (self.time - CREATED).total_seconds()
+
     def sleep(self, seconds):
         self.slept += seconds
         self.time += timedelta(seconds=seconds)

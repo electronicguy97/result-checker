@@ -782,7 +782,7 @@ def test_first_verdicts_come_before_second_looks(world, monkeypatch):
     world.write("나.csv", b"", at("08:58"))
     names = slow(world, monkeypatch, 0)
     assert [state for state, _ in world.check(at("09:01"))] == [PROBLEM, PROBLEM]
-    assert names == ["나.csv", "가.csv"] and [title for title, _ in world.notices] == ["문제 있음: 나 외 1건"]
+    assert names == ["나.csv", "가.csv"] and [title for title, _ in world.notices] == ["문제 있음: 나", "문제 있음: 가"]
 
 
 def test_second_looks_that_take_too_long_go_on_at_the_next_check(world, monkeypatch):
@@ -881,4 +881,101 @@ def test_first_verdicts_have_no_time_limit(world, monkeypatch):
         world.rule(f"{name}.csv", name=name)
         world.write(f"{name}.csv", b"", at("08:58"))
     slow(world, monkeypatch, 4)
-    assert [state for state, _ in world.check(at("09:01"))] == [PROBLEM] * 3 and len(world.notices) == 1
+    assert [state for state, _ in world.check(at("09:01"))] == [PROBLEM] * 3
+    assert [title for title, _ in world.notices] == ["문제 있음: 가 외 1건", "문제 있음: 다"]
+
+
+# --- a check that is stopped --------------------------------------------------------------
+
+class Stopped(BaseException):
+    """Windows ends the check, or the computer is switched off."""
+
+
+def stopped_at(world, monkeypatch, name):
+    """The next check is stopped when it reads this file."""
+    read = files.read_bytes
+
+    def stop(path):
+        if os.path.basename(path) == name:
+            raise Stopped
+        return read(path)
+    with monkeypatch.context() as patch, pytest.raises(Stopped):
+        patch.setattr(files, "read_bytes", stop)
+        world.check(at("09:01"))
+
+
+def new_problems(world, *names):
+    for name in names:
+        world.rule(f"{name}.csv", name=name)
+        world.write(f"{name}.csv", b"", at("08:58"))
+
+
+def test_first_verdicts_are_notified_before_second_looks_begin(world, monkeypatch):
+    emptied(world, "가")
+    new_problems(world, "나", "다")
+    world.rule("라.csv", name="라")
+    release = exclusive_handle(world.write("라.csv", rows(5), at("08:58")))
+    stopped_at(world, monkeypatch, "가.csv")
+    assert [title for title, _ in world.notices] == ["문제 있음: 나 외 1건"]
+    [(state, _)] = world.check(at("09:06"))
+    assert state == PROBLEM and [title for title, _ in world.notices[1:]] == ["문제 있음: 가"], "each is said once"
+    world.check(at("09:11"))
+    release()
+    assert [title for title, _ in world.notices[2:]] == ["확인 불가: 라"]
+
+
+def test_nothing_new_is_no_notification(world):
+    passed(world)
+    world.rule("나.csv", name="나")
+    world.write("나.csv", rows(5), at("08:58"))
+    assert [state for state, _ in world.check(at("09:01"))] == [NORMAL] and world.notices == []
+
+
+def test_first_verdicts_that_take_long_are_notified_in_between(world, monkeypatch):
+    new_problems(world, "가", "나", "다", "라")
+    slow(world, monkeypatch, 4)
+    stopped_at(world, monkeypatch, "라.csv")
+    assert [title for title, _ in world.notices] == ["문제 있음: 가 외 1건"]
+    monkeypatch.undo()
+    assert len(world.check(at("09:14"))) == 1 and [title for title, _ in world.notices[1:]] == ["문제 있음: 라"]
+
+
+def test_a_check_that_is_stopped_while_it_notifies_says_nothing_twice(world):
+    emptied(world, "가")
+    new_problems(world, "나")
+    said, world.time = [], at("09:01")
+
+    def notify(title, _):
+        said.append(title)
+        raise Stopped
+    with pytest.raises(Stopped):
+        engine.run_check(world.store, world, notify)
+    assert said == ["문제 있음: 나"]
+    assert len(world.check(at("09:06"))) == 1 and [title for title, _ in world.notices] == ["문제 있음: 가"]
+
+
+def test_another_check_that_runs_during_a_notification(world, tmp_path):
+    """It finds what is left to do; what is said already, or found by the other, is not said again."""
+    emptied(world, "가", "나")
+    new_problems(world, "다")
+    other, said, world.time = Store(str(tmp_path / "data")), [], at("09:01")
+
+    def notify(title, _):
+        said.append(title)
+        if len(said) == 1:
+            engine.run_check(other, world, notify)
+    first = engine.run_check(world.store, world, notify)
+    other.close()
+    assert said == ["문제 있음: 다", "문제 있음: 가 외 1건"] and [state for _, state, _ in first] == [PROBLEM]
+
+
+def test_a_rule_edited_during_a_notification_is_left_to_the_next_check(world):
+    [rule] = emptied(world, "가")
+    new_problems(world, "나")
+    said, world.time = [], at("09:01")
+
+    def notify(title, _):
+        said.append(title)
+        edited(world, rule, "09:01", check_nonempty=False)
+    engine.run_check(world.store, world, notify)
+    assert said == ["문제 있음: 나"] and world.store.second_look_at(rule.id) is None

@@ -17,6 +17,7 @@ RETRY_LIMIT = timedelta(minutes=10)
 STALL_AFTER = timedelta(minutes=15)
 # Windows stops a check after 15 minutes. From here on it starts no more second looks; the next check goes on with them.
 SECOND_LOOKS_UNTIL = timedelta(minutes=5)
+TELL_AFTER = 5 * 60  # seconds that a new problem may wait for the others before it is notified
 # A file this soon after a deadline is that deadline's late result, not an early one for the next.
 LATE_RESULT = timedelta(hours=3)
 DAY_NAMES = "월화수목금토일"
@@ -27,6 +28,7 @@ NO_FOLDER = "폴더를 열 수 없습니다. 폴더가 없거나 권한이 없�
 
 class Clock:
     now = staticmethod(datetime.now)
+    monotonic = staticmethod(time.monotonic)  # for how long something takes: it does not jump
     sleep = staticmethod(time.sleep)
 
 
@@ -355,32 +357,49 @@ def run_check(store, clock=Clock, notify=None, scheduled=False):
         clock.sleep(SETTLE_SECONDS)
         now = clock.now()
 
-    recorded = []
-    current = {rule.id: rule for rule in store.rules()}
-    # First verdicts go first: a second look has a verdict already.
-    for rule, before in sorted(due.values(), key=lambda item: _passed_early(store, item[0], now) is not None):
-        if current.get(rule.id) != rule:  # deleted or edited during the wait
-            continue
-        early = _passed_early(store, rule, now)
-        if early and clock.now() - now > SECOND_LOOKS_UNTIL:
-            if clock.now() - early["deadline"] >= RETRY_LIMIT:
-                store.second_look(early, now, NORMAL, f"{early['reason']}. 마감 때 다시 점검하지 못했습니다."
-                                                      " 점검할 파일이 많아 시간이 모자랐습니다.")
-            recorded += _settle(store, rule, before, now, look_again=False)  # the next deadline does not wait for it
-        else:
-            recorded += _settle(store, rule, before, now)
-    store.set("last_check", now.isoformat())
+    recorded, told, told_at = [], 0, clock.monotonic()
 
-    problems = [(rule, reason) for rule, state, reason in recorded if state == PROBLEM]
-    if problems:
-        title = f"문제 있음: {problems[0][0].name}" + (f" 외 {len(problems) - 1}건" if len(problems) > 1 else "")
-        # A single problem has its name in the title already.
-        lines = [f"{r.name}: {reason}" for r, reason in problems] if len(problems) > 1 else [problems[0][1]]
-        _notify(store, notify, now, title, "\n".join(lines))
-    _unknown_notice(store, notify, now, [(rule, reason) for rule, state, reason in recorded if state == UNKNOWN])
+    def tell():
+        """Notify of what was recorded since the last time. Windows may end a check that takes too long, and what is
+        recorded is not judged, and so not said, again."""
+        nonlocal told, told_at
+        new, told, told_at = recorded[told:], len(recorded), clock.monotonic()
+        _problem_notice(store, notify, now, [(rule, reason) for rule, state, reason in new if state == PROBLEM])
+        _unknown_notice(store, notify, now, [(rule, reason) for rule, state, reason in new if state == UNKNOWN])
+
+    firsts, seconds = [], []
+    for rule, before in due.values():
+        (seconds if _passed_early(store, rule, now) else firsts).append((rule, before))
+    for group in firsts, seconds:  # in this order: a second look has a verdict already
+        tell()
+        current = {rule.id: rule for rule in store.rules()}
+        for rule, before in group:
+            if clock.monotonic() - told_at > TELL_AFTER:
+                tell()
+            if current.get(rule.id) != rule:  # deleted or edited during the wait or a notification
+                continue
+            early = _passed_early(store, rule, now)
+            if early and clock.now() - now > SECOND_LOOKS_UNTIL:
+                if clock.now() - early["deadline"] >= RETRY_LIMIT:
+                    store.second_look(early, now, NORMAL, f"{early['reason']}. 마감 때 다시 점검하지 못했습니다."
+                                                          " 점검할 파일이 많아 시간이 모자랐습니다.")
+                recorded += _settle(store, rule, before, now, look_again=False)  # the next deadline does not wait for it
+            else:
+                recorded += _settle(store, rule, before, now)
+    store.set("last_check", now.isoformat())
+    tell()
     if scheduled:
         _alive_notice(store, notify, now)
     return recorded
+
+
+def _problem_notice(store, notify, now, problems):
+    if not problems:
+        return
+    title = f"문제 있음: {problems[0][0].name}" + (f" 외 {len(problems) - 1}건" if len(problems) > 1 else "")
+    # A single problem has its name in the title already.
+    lines = [f"{r.name}: {reason}" for r, reason in problems] if len(problems) > 1 else [problems[0][1]]
+    _notify(store, notify, now, title, "\n".join(lines))
 
 
 def _unknown_notice(store, notify, now, unknown):
