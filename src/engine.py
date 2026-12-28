@@ -364,8 +364,9 @@ def run_check(store, clock=Clock, notify=None, scheduled=False):
             if clock.now() - early["deadline"] >= RETRY_LIMIT:
                 store.second_look(early, now, NORMAL, f"{early['reason']}. 마감 때 다시 점검하지 못했습니다."
                                                       " 점검할 파일이 많아 시간이 모자랐습니다.")
-            continue
-        recorded += _settle(store, rule, before, now)
+            recorded += _settle(store, rule, before, now, look_again=False)  # the next deadline does not wait for it
+        else:
+            recorded += _settle(store, rule, before, now)
     store.set("last_check", now.isoformat())
 
     problems = [(rule, reason) for rule, state, reason in recorded if state == PROBLEM]
@@ -394,10 +395,10 @@ def _unknown_notice(store, notify, now, unknown):
     _notify(store, notify, now, title, "\n".join(lines))
 
 
-def _settle(store, rule, before, now):
+def _settle(store, rule, before, now, look_again=True):
     """Record every deadline that can be decided now, oldest first."""
     recorded = []
-    early = _passed_early(store, rule, now)
+    early = _passed_early(store, rule, now) if look_again else None
     reason = _look_again(store, rule, early, before, now) if early else ""
     last = store.last_result(rule.id)
     if _may_be_late(rule, last, now):
@@ -470,6 +471,7 @@ def _second_verdict(store, rule, last, before):
                    deadline)
     known = store.known(rule.id)
     known.pop(last["sha"], None)  # under another name it is still this result
+    known.pop(store.last_result(rule.id)["sha"], None)  # that of the next deadline, if it passed first, is no older one
     try:
         current = files.snapshot(rule.folder, rule.pattern)
     except OSError:

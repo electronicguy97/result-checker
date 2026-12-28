@@ -748,13 +748,14 @@ def test_the_mark_is_kept_in_the_settings(world):
 
 # --- many files at one deadline ------------------------------------------------------
 
-def slow(world, monkeypatch, minutes):
-    """Every file takes so long to read. Returns the names in the order in which they are read."""
+def slow(world, monkeypatch, minutes, only=""):
+    """Every file, or only this one, takes so long to read. Returns the names in the order in which they are read."""
     read, names = files.read_bytes, []
 
     def read_slowly(path):
         names.append(os.path.basename(path))
-        world.time += timedelta(minutes=minutes)
+        if only in names[-1]:
+            world.time += timedelta(minutes=minutes)
         return read(path)
     monkeypatch.setattr(files, "read_bytes", read_slowly)
     return names
@@ -805,6 +806,57 @@ def test_a_second_look_that_never_had_its_turn_is_noted(world, monkeypatch):
     assert after == {**before, "reason": f"{before['reason']}. {NOT_SEEN} 점검할 파일이 많아 시간이 모자랐습니다."}
     assert world.store.known(rules[1].id) == known
     assert world.check(at("09:14")) == [] and states(world, rules) == [PROBLEM, NORMAL]
+
+
+def day_rule_that_waits(world, monkeypatch, today):
+    """A rule for the last 24 hours, whose result passed early and then became this, next to a rule that takes six minutes.
+    The first file for the next deadline is there. Returns the results of the first rule, oldest first, on demand."""
+    rule = passed(world, "오늘.csv", pattern="*.csv", hours=24)
+    world.write("오늘.csv", today, at("08:55"))
+    world.write("다음.csv", rows(7), DEADLINE + timedelta(seconds=30))
+    world.rule("느림.txt", name="느림", folder=str(world.other))
+    world.write("느림.txt", "x", at("08:58"), world.other)
+    slow(world, monkeypatch, 6, "느림.txt")
+    return lambda: [(r["state"], r["file"], r["reason"]) for r in world.store.db.execute(
+        "SELECT * FROM results WHERE rule_id=? ORDER BY deadline", (rule.id,))]
+
+
+def test_the_next_deadline_does_not_wait_for_a_second_look(world, monkeypatch):
+    results = day_rule_that_waits(world, monkeypatch, b"")
+    before = results()
+    world.check(at("09:01"))
+    today, following = results()
+    assert [today] == before and following[:2] == (NORMAL, "다음.csv") and world.notices == []
+    assert world.store.second_look_at(1) is None
+
+    (world.folder / "다음.csv").unlink()  # taken away before the next check
+    [(state, _)] = world.check(at("09:08"))
+    assert state == PROBLEM and [state for state, *_ in results()] == [PROBLEM, NORMAL] and results()[1] == following
+    assert [title for title, _ in world.notices] == ["문제 있음: 시험"]
+    for later in ("09:13", "09:18", "12:05"):
+        assert world.check(at(later)) == []
+    assert results()[1] == following and len(world.notices) == 1
+    world.check(at("09:01", 15))
+    assert [state for state, *_ in results()] == [PROBLEM, NORMAL] and GONE in results()[1][2], "its own second look"
+
+
+def test_content_that_came_again_for_the_next_deadline_is_not_an_older_file(world, monkeypatch):
+    results = day_rule_that_waits(world, monkeypatch, rows(7))  # what the file for the next deadline has, too
+    world.check(at("09:01"))
+    assert [file for _, file, _ in results()] == ["오늘.csv", "다음.csv"]
+    known = set(world.store.known(1))
+    assert world.check(at("09:08")) == [] and world.notices == []
+    today, following = results()
+    assert today == (NORMAL, "오늘.csv", "08:55 수정, 7행: 오늘.csv") and following[:2] == (NORMAL, "다음.csv")
+    assert set(world.store.known(1)) == known, "both fingerprints stay"
+
+
+def test_the_next_deadline_does_not_wait_when_the_second_look_is_given_up(world, monkeypatch):
+    results = day_rule_that_waits(world, monkeypatch, b"")
+    world.check(at("09:05"))
+    today, following = results()
+    assert today[0] == NORMAL and "시간이 모자랐습니다." in today[2] and following[:2] == (NORMAL, "다음.csv")
+    assert world.check(at("09:14")) == [] and results() == [today, following] and world.notices == []
 
 
 def test_first_verdicts_have_no_time_limit(world, monkeypatch):
