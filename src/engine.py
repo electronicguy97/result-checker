@@ -19,6 +19,9 @@ STALL_AFTER = timedelta(minutes=15)
 # Windows stops a check after 15 minutes. After so many seconds second looks open no more files; the next check looks again.
 SECOND_LOOKS_FOR = 5 * 60
 TELL_AFTER = 5 * 60  # seconds that a problem found by a second look may wait for the others before it is notified
+# So many seconds may go by with notifications of single first verdicts. The others are told together: a notification can
+# take eight seconds, and second looks have to come soon after the deadline.
+TELL_EACH_FOR = 30
 # A file this soon after a deadline is that deadline's late result, not an early one for the next.
 LATE_RESULT = timedelta(hours=3)
 DAY_NAMES = "월화수목금토일"
@@ -359,7 +362,7 @@ def run_check(store, clock=Clock, notify=None, scheduled=False):
         now = clock.now()
 
     recorded, told, told_at = [], 0, clock.monotonic()
-    until = told_at + SECOND_LOOKS_FOR
+    until, spent = told_at + SECOND_LOOKS_FOR, 0
 
     def tell():
         """Notify of what was recorded since the last time. Windows may end a check that takes too long, and what is
@@ -375,11 +378,15 @@ def run_check(store, clock=Clock, notify=None, scheduled=False):
     for group in firsts, seconds:  # in this order: a second look has a verdict already
         tell()
         for rule, before in group:
-            if group is firsts or clock.monotonic() - told_at > TELL_AFTER:
+            if group is firsts and spent < TELL_EACH_FOR:
+                begun = clock.monotonic()
+                tell()
+                spent += clock.monotonic() - begun
+            elif clock.monotonic() - told_at > TELL_AFTER:
                 tell()
             if store.rule(rule.id) != rule:  # deleted or edited during the wait, a notification or another rule
                 continue
-            recorded += _settle(store, rule, before, now, clock, until)
+            recorded += _settle(store, rule, before, now, clock, until, spent)
     store.set("last_check", now.isoformat())
     tell()
     if scheduled:
@@ -410,12 +417,12 @@ def _unknown_notice(store, notify, now, unknown):
     _notify(store, notify, now, title, "\n".join(lines))
 
 
-def _settle(store, rule, before, now, clock=Clock, until=math.inf):
+def _settle(store, rule, before, now, clock=Clock, until=math.inf, spent=0):
     """Record every deadline that can be decided now, oldest first. A second look opens no more files after until, a
-    moment of clock.monotonic; the next deadline does not wait for it."""
+    moment of clock.monotonic; the next deadline does not wait for it. spent: seconds that do not count for its limits."""
     recorded = []
     early = _passed_early(store, rule, now)
-    reason = _look_again(store, rule, early, before, now, clock, until) if early else ""
+    reason = _look_again(store, rule, early, before, now, clock, until, spent) if early else ""
     last = store.last_result(rule.id)
     if _may_be_late(rule, last, now):
         with_late = _note_late(store, rule, last, before, now)
@@ -528,12 +535,12 @@ def _second_verdict(store, rule, last, before, clock, until):
     return found, unsure
 
 
-def _look_again(store, rule, last, before, now, clock, until):
+def _look_again(store, rule, last, before, now, clock, until, spent):
     """Look once more, just after the deadline, at a file that passed before it. Returns the reason of a new problem."""
     try:
-        found, again = _second_verdict(store, rule, last, before, clock, until)
+        found, again = _second_verdict(store, rule, last, before, clock, until + spent)
     except _OutOfTime:
-        if clock.now() - last["deadline"] >= RETRY_LIMIT:
+        if clock.now() - timedelta(seconds=spent) - last["deadline"] >= RETRY_LIMIT:
             store.second_look(last, now, NORMAL, f"{last['reason']}. 마감 때 다시 점검하지 못했습니다."
                                                  " 점검할 파일이 많아 시간이 모자랐습니다.")
         return ""

@@ -1020,6 +1020,105 @@ def test_first_verdicts_that_take_long_are_notified_in_between(world, monkeypatc
     assert len(world.check(at("09:14"))) == 1 and [title for title, _ in world.notices[3:]] == ["문제 있음: 라"]
 
 
+def many_missing(world, count, seconds):
+    """So many rules without a file, next to one whose file passed early and is empty by now. Every notification takes
+    so many seconds. Returns the check to run at a time, which returns that last rule and how long it took."""
+    [rule] = emptied(world, "비워짐")
+    for i in range(count):
+        world.rule(f"없음{i:03}_*.csv", name=f"없음{i:03}")
+
+    def check(when):
+        def notify(title, text):
+            world.notices.append((title, text))
+            world.sleep(seconds)
+        started = world.time = at(when)
+        engine.run_check(world.store, world, notify)
+        return rule, (world.time - started).total_seconds()
+    return check
+
+
+def one_takes(world, monkeypatch, seconds):
+    """The first look at the first of them takes so long."""
+    judge, left = engine.evaluate, [seconds]
+
+    def slowly(rule, *args):
+        if rule.name == "없음000" and left:
+            world.sleep(left.pop())
+        return judge(rule, *args)
+    monkeypatch.setattr(engine, "evaluate", slowly)
+
+
+def told(world):
+    """How often each of the rules without a file was in a notification."""
+    text = "\n".join(f"{title}\n{text}" if " 외 " not in title else text for title, text in world.notices)
+    return [text.count(rule.name) for rule in world.store.rules() if rule.name != "비워짐"]
+
+
+@pytest.mark.parametrize("count,seconds,notices", [(38, 8, 6), (301, 1, 32), (3, 8, 4), (12, 1, 13), (1, 60, 2), (115, 8, 6)])
+@pytest.mark.parametrize("when", ["09:01", "09:04", "09:05", "09:14"])
+def test_slow_notifications_leave_time_for_the_second_looks(world, count, seconds, notices, when):
+    """Each first verdict has its own notification until that took half a minute. The others are told together."""
+    rule, took = many_missing(world, count, seconds)(when)
+    after = world.store.last_result(rule.id)
+    assert after["state"] == PROBLEM and "빈 파일입니다(0바이트)" in after["reason"]
+    assert told(world) == [1] * count and len(world.notices) == notices
+    assert world.notices[-1][0] == "문제 있음: 비워짐" and took <= 10 + 30 + 3 * seconds
+    assert world.store.get("last_check") >= at(when).isoformat()
+    del world.notices[:]
+    world.check(world.time + timedelta(minutes=5))
+    assert world.notices == [], "each is said once"
+
+
+def test_a_check_that_is_stopped_among_slow_notifications_leaves_little_unsaid(world, monkeypatch):
+    check, read = many_missing(world, 20, 8), files.read_bytes
+
+    def stop(path):
+        raise Stopped
+    with monkeypatch.context() as patch, pytest.raises(Stopped):
+        patch.setattr(files, "read_bytes", stop)
+        check("09:01")
+    assert told(world) == [1] * 20 and read is files.read_bytes, "all of them before the second look"
+    world.check(at("09:09"))
+    assert told(world) == [1] * 20 and world.notices[-1][0] == "문제 있음: 비워짐"
+
+
+@pytest.mark.parametrize("taking,state", [(4.5, PROBLEM), (4.8, PROBLEM), (5.2, NORMAL)])
+def test_notifications_do_not_use_up_the_five_minutes(world, monkeypatch, taking, state):
+    """A rule takes so many minutes, and four notifications half a minute more: as if they had taken no time."""
+    check = many_missing(world, 5, 8)
+    with monkeypatch.context() as patch:
+        one_takes(world, patch, taking * 60)
+        rule, _ = check("09:01")
+    assert world.store.last_result(rule.id)["state"] == state and told(world) == [1] * 5
+    assert (world.store.second_look_at(rule.id) is None) == (state == NORMAL), "not done: it is open for the next check"
+    if state == NORMAL:
+        assert [found for found, _ in world.check(at("09:11"))] == [PROBLEM]
+
+
+@pytest.mark.parametrize("when,done", [("09:04", False), ("09:05", True)])
+def test_notifications_do_not_use_up_the_ten_minutes(world, monkeypatch, when, done):
+    """A second look without its turn is given up only ten minutes after the deadline, notifications not counted."""
+    check = many_missing(world, 5, 8)
+    with monkeypatch.context() as patch:
+        one_takes(world, patch, 5.5 * 60)
+        rule, _ = check(when)
+    assert world.time > at("09:10"), "with the notifications it is past that"
+    after = world.store.last_result(rule.id)
+    assert ("시간이 모자랐습니다" in after["reason"]) == done and (world.store.second_look_at(rule.id) is not None) == done
+    assert [state for state, _ in world.check(at("09:14"))] == ([] if done else [PROBLEM])
+
+
+@pytest.mark.parametrize("when,state", [(at("09:14") + timedelta(seconds=40), PROBLEM), (at("09:15"), NORMAL)])
+def test_the_fifteen_minutes_count_from_the_beginning_of_a_check(world, when, state):
+    [rule] = emptied(world, "비워짐")
+    for i in range(6):
+        world.rule(f"없음{i}_*.csv", name=f"없음{i}")
+    world.time = when
+    engine.run_check(world.store, world, lambda *notice: (world.notices.append(notice), world.sleep(8)))
+    assert world.store.last_result(rule.id)["state"] == state
+    assert {found["state"] for found in map(world.last, world.store.rules()[1:])} == {PROBLEM if state == PROBLEM else "확인 불가"}
+
+
 def test_a_check_that_is_stopped_while_it_notifies_says_nothing_twice(world):
     emptied(world, "가")
     new_problems(world, "나")
