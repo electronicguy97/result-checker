@@ -734,6 +734,7 @@ def test_a_rule_deleted_while_its_file_is_read_is_silent(world, tmp_path):
         return real(*a)
     world.store.second_look = delete_first
     assert world.check(at("09:01")) == [] and world.notices == [] and row(world) == before
+    assert world.store.get("second_look_1") is None, "nothing is written about it"
     other.close()
 
 

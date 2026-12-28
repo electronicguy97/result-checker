@@ -160,13 +160,14 @@ class Store:
 
     def second_look(self, last, now, state, reason, verdict=None):
         """Record what the look after the deadline found, once for each deadline and never for an earlier one than
-        before. Without a verdict on a file only the reason may change. Returns False if another run already did it."""
+        before. Without a verdict on a file only the reason may change. Returns False if another run already did it, or if
+        the rule was deleted, perhaps while its file was read."""
         with self.db:
-            if not self.db.execute(
+            self.db.execute("BEGIN IMMEDIATE")  # so that nobody deletes it between this look and the writing
+            if self.rule(last["rule_id"]).deleted_at or not self.db.execute(
                     "INSERT INTO settings VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value=excluded.value"
                     " WHERE value<excluded.value",
-                    (f"second_look_{last['rule_id']}", last["deadline"].isoformat())).rowcount or self.rule(
-                        last["rule_id"]).deleted_at:  # perhaps while its file was read
+                    (f"second_look_{last['rule_id']}", last["deadline"].isoformat())).rowcount:
                 return False
             if verdict is None:
                 self.db.execute("UPDATE results SET reason=? WHERE id=?", (reason, last["id"]))
