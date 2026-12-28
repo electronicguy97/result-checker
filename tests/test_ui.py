@@ -329,14 +329,14 @@ def change_every_condition(driver):
     driver.press("평일만")
 
 
-@pytest.mark.parametrize("while_reading", [False, True])
-def test_a_new_rule_takes_only_the_deadline_along_to_another_file(driver, world, monkeypatch, while_reading):
+@pytest.mark.parametrize("way", ["이전", "다른 파일 선택", "while it is read"])
+def test_a_new_rule_takes_only_the_deadline_along_to_another_file(driver, world, monkeypatch, way):
     from store import Rule
     first = world.write("가_1.csv", "price,item\n1,2\n", at("08:42", 13))
     second = world.write("나_1.csv", "time,id\n3,4\n", at("08:42", 13))
     driver.example(first)
     driver.fold(CONDITIONS)
-    if while_reading:
+    if way == "while it is read":
         go, read = threading.Event(), files.read_bytes
         monkeypatch.setattr(files, "read_bytes", lambda path: go.wait(10) and read(path))
         driver.app.use_example(str(second))
@@ -347,9 +347,10 @@ def test_a_new_rule_takes_only_the_deadline_along_to_another_file(driver, world,
         driver.settle()
     else:
         change_every_condition(driver)
-        driver.app.use_example(str(second))
+        driver.pick = [second]
+        driver.press(way)
         driver.settle()
-        assert driver.app.hour.currentText() == "07" and [day.isChecked() for day in driver.app.days] == [True] * 5 + [False] * 2
+        assert driver.app.draft.example == str(second) and driver.app.hour.currentText() == "07" and [day.isChecked() for day in driver.app.days] == [True] * 5 + [False] * 2
     assert driver.app.boxes["columns"].toPlainText().split() == ["time", "id"] and driver.app.vars["push"].isChecked()
     driver.click(driver.app.next_buttons[0])
     assert "실패" not in driver.texts() and "통과" in driver.texts()
