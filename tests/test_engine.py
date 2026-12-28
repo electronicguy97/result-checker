@@ -510,21 +510,21 @@ def test_missed_deadlines_are_all_backfilled(world):
     assert len(world.notices) == 1, "never twice for the same deadline"
 
 
-def test_one_notification_for_everything_missed(world):
+def test_one_notification_for_all_that_a_rule_missed(world):
     world.rule("가_*.csv", name="가")
     world.rule("나_*.csv", name="나")
     world.rule("다.xlsx", name="다")
     world.write("다.xlsx", b"broken", at("08:50", 16))
     assert len(world.check(at("09:01", 16))) == 9
-    [(title, text), (unknown, lines)] = world.notices
-    assert title == "문제 있음: 가 외 1건" and "가: 09:00까지" in text
-    assert unknown == "확인 불가: 가 외 2건"
-    assert lines.split("\n") == [
-        "가: 마감 시각에 점검하지 못했습니다. (마감 2건)", "나: 마감 시각에 점검하지 못했습니다. (마감 2건)",
-        "다: 마감 시각에 점검하지 못했습니다. (마감 2건)",
-        "다: 다.xlsx: 엑셀 파일을 열 수 없습니다. 손상됐거나 암호가 설정되어 있습니다."]
+    assert [title for title, _ in world.notices] == [
+        "문제 있음: 가", "확인 불가: 가", "문제 있음: 나", "확인 불가: 나", "확인 불가: 다"]
+    assert world.notices[0][1].startswith("09:00까지")
+    assert [text.split("\n") for title, text in world.notices if title.startswith("확인 불가")] == [
+        ["마감 시각에 점검하지 못했습니다. (마감 2건)"], ["마감 시각에 점검하지 못했습니다. (마감 2건)"],
+        ["마감 시각에 점검하지 못했습니다. (마감 2건)",
+         "다.xlsx: 엑셀 파일을 열 수 없습니다. 손상됐거나 암호가 설정되어 있습니다."]]
     engine.run_check(world.store, world)  # "check now" in the window sends nothing
-    assert len(world.notices) == 2
+    assert len(world.notices) == 5
 
 
 def test_a_locked_file_is_notified_once_after_ten_minutes(world):
@@ -960,5 +960,4 @@ def test_a_notice_names_the_rule_once(world):
     assert title == "문제 있음: 가 봇" and text == world.last()["reason"]
     world.rule("나_*.csv", name="나 봇", at=at("10:00"))
     world.check(at("09:01", 15))
-    title, text = world.notices[-1]
-    assert title == "문제 있음: 가 봇 외 1건" and [line[:4] for line in text.split("\n")] == ["가 봇:", "나 봇:"]
+    assert world.notices[1:] == [(f"문제 있음: {rule.name}", world.last(rule)["reason"]) for rule in world.store.rules()]

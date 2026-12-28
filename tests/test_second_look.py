@@ -882,7 +882,7 @@ def test_first_verdicts_have_no_time_limit(world, monkeypatch):
         world.write(f"{name}.csv", b"", at("08:58"))
     slow(world, monkeypatch, 4)
     assert [state for state, _ in world.check(at("09:01"))] == [PROBLEM] * 3
-    assert [title for title, _ in world.notices] == ["문제 있음: 가 외 1건", "문제 있음: 다"]
+    assert [title for title, _ in world.notices] == ["문제 있음: 가", "문제 있음: 나", "문제 있음: 다"]
 
 
 def many_candidates(world, n=6):
@@ -976,12 +976,32 @@ def test_first_verdicts_are_notified_before_second_looks_begin(world, monkeypatc
     world.rule("라.csv", name="라")
     release = exclusive_handle(world.write("라.csv", rows(5), at("08:58")))
     stopped_at(world, monkeypatch, "가.csv")
-    assert [title for title, _ in world.notices] == ["문제 있음: 나 외 1건"]
+    assert [title for title, _ in world.notices] == ["문제 있음: 나", "문제 있음: 다"]
     [(state, _)] = world.check(at("09:06"))
-    assert state == PROBLEM and [title for title, _ in world.notices[1:]] == ["문제 있음: 가"], "each is said once"
+    assert state == PROBLEM and [title for title, _ in world.notices[2:]] == ["문제 있음: 가"], "each is said once"
     world.check(at("09:11"))
     release()
-    assert [title for title, _ in world.notices[2:]] == ["확인 불가: 라"]
+    assert [title for title, _ in world.notices[3:]] == ["확인 불가: 라"]
+
+
+def test_every_first_verdict_has_a_notification_of_its_own(world):
+    new_problems(world, "가", "나", "다")
+    release = exclusive_handle(world.write("나.csv", rows(5), at("08:58")))
+    world.check(at("09:01"))  # 가 and 다 are problems, 나 waits
+    release()
+    assert [title for title, _ in world.notices] == ["문제 있음: 가", "문제 있음: 다"]
+    assert [text for _, text in world.notices] == [world.store.last_result(i)["reason"] for i in (1, 3)]
+    world.check(at("09:06"))
+    assert len(world.notices) == 2, "each is said once"
+
+
+def test_a_check_that_is_stopped_has_said_what_it_found(world, monkeypatch):
+    new_problems(world, "가", "나", "다")
+    world.write("나.csv", b"PK\xff\x00", at("08:58"))
+    stopped_at(world, monkeypatch, "다.csv")
+    assert [title for title, _ in world.notices] == ["문제 있음: 가", "확인 불가: 나"]
+    world.check(at("09:06"))
+    assert [title for title, _ in world.notices[2:]] == ["문제 있음: 다"], "nothing twice, nothing left out"
 
 
 def test_nothing_new_is_no_notification(world):
@@ -995,9 +1015,9 @@ def test_first_verdicts_that_take_long_are_notified_in_between(world, monkeypatc
     new_problems(world, "가", "나", "다", "라")
     slow(world, monkeypatch, 4)
     stopped_at(world, monkeypatch, "라.csv")
-    assert [title for title, _ in world.notices] == ["문제 있음: 가 외 1건"]
+    assert [title for title, _ in world.notices] == ["문제 있음: 가", "문제 있음: 나", "문제 있음: 다"]
     monkeypatch.undo()
-    assert len(world.check(at("09:14"))) == 1 and [title for title, _ in world.notices[1:]] == ["문제 있음: 라"]
+    assert len(world.check(at("09:14"))) == 1 and [title for title, _ in world.notices[3:]] == ["문제 있음: 라"]
 
 
 def test_a_check_that_is_stopped_while_it_notifies_says_nothing_twice(world):

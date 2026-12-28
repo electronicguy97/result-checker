@@ -18,7 +18,7 @@ RETRY_LIMIT = timedelta(minutes=10)
 STALL_AFTER = timedelta(minutes=15)
 # Windows stops a check after 15 minutes. After so many seconds second looks open no more files; the next check looks again.
 SECOND_LOOKS_FOR = 5 * 60
-TELL_AFTER = 5 * 60  # seconds that a new problem may wait for the others before it is notified
+TELL_AFTER = 5 * 60  # seconds that a problem found by a second look may wait for the others before it is notified
 # A file this soon after a deadline is that deadline's late result, not an early one for the next.
 LATE_RESULT = timedelta(hours=3)
 DAY_NAMES = "월화수목금토일"
@@ -375,7 +375,7 @@ def run_check(store, clock=Clock, notify=None, scheduled=False):
     for group in firsts, seconds:  # in this order: a second look has a verdict already
         tell()
         for rule, before in group:
-            if clock.monotonic() - told_at > TELL_AFTER:
+            if group is firsts or clock.monotonic() - told_at > TELL_AFTER:
                 tell()
             if store.rule(rule.id) != rule:  # deleted or edited during the wait, a notification or another rule
                 continue

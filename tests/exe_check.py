@@ -122,12 +122,14 @@ for rule in store.rules():
     print("ok  " if ok else "FAIL", rule.name, "->", *got)
 log = [tuple(r) for r in store.db.execute("SELECT what, detail FROM log WHERE what NOT LIKE '규칙%'")]
 print("log:", log)
-# Two for the problems (the second looks have their own), one for "확인 불가" and the daily one. This desktop has no taskbar to show them, so Windows refuses.
+# One for every rule whose first verdict is a problem or "확인 불가", one for the second looks and the daily one.
+# This desktop has no taskbar to show them, so Windows refuses.
+notices = sum(state in (P, U) and "통과 뒤" not in name for name, (state, _) in expected.items()) + 2
 tried = sum(what == "알림 실패" for what, _ in log)
-print("notifications tried:", tried)
+print("notifications tried:", tried, "of", notices)
 fell_back = sum(what == "이전 방식으로 알림" for what, _ in log)
 link = toast.read(toast.Shortcut(str(menu)))
 print("fell back to the old way:", fell_back, "| shortcut:", link)
-bad += fell_back != 4 or link != (str(EXE), "ResultChecker.Test", toast.ACTIVATOR)
+bad += fell_back != notices or link != (str(EXE), "ResultChecker.Test", toast.ACTIVATOR)
 print("alive notice sent:", store.get("alive_sent"), "| watched folders unchanged:", same, "| failures:", bad)
-sys.exit(bool(tried != 4 or bad or process.returncode or not same))
+sys.exit(bool(tried != notices or bad or process.returncode or not same))
