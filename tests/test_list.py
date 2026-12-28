@@ -807,6 +807,22 @@ def test_the_settings_rest_while_the_window_is_minimized(driver, world):
     assert driver.app.refresh_timer.isActive() and "09:06" in driver.app.last_check.text()
 
 
+@pytest.mark.parametrize("size", [100, 200, 225])
+@pytest.mark.parametrize("width", [720, 960])
+def test_the_page_without_rules_leaves_room_for_the_scroll_bar(driver, world, size, width):
+    driver.show_list()
+    driver.text_size = size
+    theme.follow_windows(), driver.app.restyle()
+    driver.app.resize(width, 489)
+    driver.settle()
+    listing = driver.app.listing
+    outer, content = listing.outer, listing.content
+    assert content.width() == outer.viewport().width() and content.height() >= outer.viewport().height()
+    assert outer.verticalScrollBar().isVisible() == (content.height() > outer.viewport().height())
+    assert size > 100 or not outer.verticalScrollBar().isVisible()
+    assert listing.empty.layout().totalHeightForWidth(content.width()) <= content.height()
+
+
 def test_the_name_is_no_stop_of_the_tab_key(driver, world):
     for name in ("가", "나"):
         judged(world, name, PROBLEM)

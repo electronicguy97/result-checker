@@ -941,7 +941,10 @@ class ListPage(QWidget):
             self._bands(width, False)
             self.title.setGeometry(0, 0, width, top)
             self.outer.setGeometry(0, top, width, height - top)
-            self.content.resize(width, max(self.empty.layout().totalHeightForWidth(width), height - top))
+            inside = self.empty.layout()
+            if inside.totalHeightForWidth(width) > height - top:
+                width -= self.outer.verticalScrollBar().sizeHint().width()
+            self.content.resize(width, max(inside.totalHeightForWidth(width), height - top))
             self.empty.setGeometry(self.content.rect())
             return
         least = table.high_for(min(rows, self.ROWS))
