@@ -1029,6 +1029,28 @@ def test_another_check_that_runs_during_a_notification(world, tmp_path):
     assert said == ["문제 있음: 다", "문제 있음: 가 외 1건"] and [state for _, state, _ in first] == [PROBLEM]
 
 
+@pytest.mark.parametrize("change,then", [
+    (None, []), ({"name": "새 이름", "min_rows": 1}, [NORMAL]), ({"min_rows": 5}, [PROBLEM])])
+def test_a_rule_changed_during_a_notification_in_between(world, monkeypatch, tmp_path, change, then):
+    """It is not judged by what it was when the check began."""
+    new_problems(world, "가")
+    rule = world.rule("나.csv", name="나", min_rows=1 if change == {"min_rows": 5} else 3)
+    world.write("나.csv", rows(1), at("08:58"))
+    slow(world, monkeypatch, 6, "가.csv")
+    other, said, world.time = Store(str(tmp_path / "data")), [], at("09:01")
+
+    def notify(title, _):
+        said.append(title)
+        if change:
+            engine.save_rule(other, replace(rule, **change), world.time)
+        else:
+            other.delete_rule(rule.id, world.time)
+    assert len(engine.run_check(world.store, world, notify)) == 1 and said == ["문제 있음: 가"]
+    assert world.store.last_result(rule.id) is None
+    assert [state for state, _ in world.check(at("09:09"))] == then
+    other.close()
+
+
 def test_a_rule_edited_during_a_notification_is_left_to_the_next_check(world):
     [rule] = emptied(world, "가")
     new_problems(world, "나")

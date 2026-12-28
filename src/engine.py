@@ -374,11 +374,10 @@ def run_check(store, clock=Clock, notify=None, scheduled=False):
         (seconds if _passed_early(store, rule, now) else firsts).append((rule, before))
     for group in firsts, seconds:  # in this order: a second look has a verdict already
         tell()
-        current = {rule.id: rule for rule in store.rules()}
         for rule, before in group:
             if clock.monotonic() - told_at > TELL_AFTER:
                 tell()
-            if current.get(rule.id) != rule:  # deleted or edited during the wait or a notification
+            if store.rule(rule.id) != rule:  # deleted or edited during the wait, a notification or another rule
                 continue
             recorded += _settle(store, rule, before, now, clock, until)
     store.set("last_check", now.isoformat())
