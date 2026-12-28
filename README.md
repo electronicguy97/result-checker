@@ -48,7 +48,8 @@ Tested on one PC only (the Windows 11 PC it was made on). It hasn't been tried o
 - A file with exactly the same content as an earlier result doesn't count as new.
 - It tells new files by the time they were last modified. If you edit and save yesterday's file, it counts as a new result.
 - Even if you choose an Excel sheet, whether the file is new is decided by the whole workbook. A change in another sheet counts too.
-- The look after the deadline happens only if a check runs within 15 minutes of it. If the file is gone or can't be read by then, the result stays "정상" (OK) and the reason says so.
+- The look after the deadline happens only if a check runs within 15 minutes of it. If the file is gone or can't be read by then, the result stays "정상" (OK) and the reason says so. A file changed after the deadline doesn't change the result either, because the app can't know what it was like at the deadline.
+- Problems found when you click "지금 점검" (Check now) in the window appear only in the list. No Windows notification is sent.
 - "AI 봇 오류 문구" (AI bot error text) looks for three strings only: `"$schema"`, `"properties"`, and `PENDING_DELIVERY_NOTICE`. It doesn't find other error messages. If your results always contain a certain word, set it as a required word (필수 단어).
 - The first row of a table is taken as the header. If there is a title row above the header, set the minimum rows (최소 행 수) to 2 so that a table with no data is caught. You can't use required columns (필수 열) with such a table.
 - It can't check files larger than 50 MB.
