@@ -276,6 +276,7 @@ class App(QWidget):
         """Whatever goes wrong is said, never swallowed. Also installed as sys.excepthook."""
         self.unsetCursor()
         box = QMessageBox(QMessageBox.Critical, NAME, W.ERROR.format(error=error), parent=self)
+        box.setTextFormat(Qt.PlainText)
         box.addButton(W.OK, QMessageBox.AcceptRole)
         box.exec()
 
@@ -283,6 +284,7 @@ class App(QWidget):
         """A question whose safe answer, cancel, is the default."""
         box = QMessageBox(QMessageBox.Warning, NAME, text, parent=self)
         box.setInformativeText(detail)
+        box.setTextFormat(Qt.PlainText)  # of both; names are shown as they are
         accept = box.addButton(yes, QMessageBox.DestructiveRole)
         cancel = box.addButton(W.CANCEL, QMessageBox.RejectRole)
         box.setDefaultButton(cancel)

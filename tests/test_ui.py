@@ -18,6 +18,7 @@ import engine
 import files
 import theme
 import toast
+import ui
 import windows
 from conftest import at, exclusive_handle
 from test_engine import excel, rows
@@ -33,6 +34,7 @@ def driver(world, monkeypatch):
     d.close()
 
 
+REPORT = ui.App.report  # the driver puts its own in place of it
 CONDITIONS, NAMES, SINCE = "문제 판정 조건", "파일 이름과 종류", "점검 구간"
 ONE_OFF = "한 번만 생성된 파일로 보입니다"
 
@@ -664,6 +666,29 @@ def test_the_question_has_a_safe_default(driver, monkeypatch):
     shown = []
     monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append((box.defaultButton().text(), box.escapeButton().text())))
     assert driver.app.ask("지울까요?", "", "삭제") is False and shown == [("취소", "취소")]
+
+
+def test_text_from_outside_is_never_formatted(driver, world, monkeypatch):
+    from PySide6.QtWidgets import QLabel, QMessageBox
+    name, seen = "<b>매출</b> <img src='x'>", []
+
+    def look(widget):
+        labels = [label for label in widget.findChildren(QLabel) if label.text()]
+        assert labels and all(label.textFormat() == Qt.PlainText for label in labels)
+        seen.append("\n".join(label.text() for label in labels))
+    monkeypatch.setattr(QMessageBox, "exec", look)
+    driver.app.ask(f"'{name}' 규칙을 삭제하시겠습니까?", name, "삭제")
+    REPORT(driver.app, OSError, OSError(name))
+    world.rule("*.csv", name=name, words=[name])
+    world.write("결과.csv", rows(3), at("08:50"))
+    world.check(at("09:01"))
+    driver.show_list()
+    look(driver.app)
+    driver.press("수정")
+    look(driver.app)
+    driver.press("계속 진행")
+    look(driver.app)
+    assert all(name in text for text in seen) and len(seen) == 5
 
 
 def two_sheets(world, name, when):
