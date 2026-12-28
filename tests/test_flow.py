@@ -260,7 +260,7 @@ def test_the_two_choices_about_banned_words():
 @pytest.mark.parametrize("name,content,to_do", [
     ("a.csv", b"", "봇은 실행됐지만 내용이 없습니다."),
     ("a.csv", rows(2), "빠진 행이나 열"),
-    ("a.csv", rows(5) + "PENDING_DELIVERY_NOTICE", "오류 문구를 저장했습니다"),
+    ("a.csv", rows(5) + "PENDING_DELIVERY_NOTICE", "찾은 글자를 확인하세요"),
     ("a.csv", rows(5) + "실패", "금지 단어가 있는 부분"),
     ("a.csv", rows(9), "이전 결과를 다시 저장했는지"),
     ("a.csv", b"\xff\xfe\x00\xd8\x00", "직접 열어"),
@@ -354,6 +354,20 @@ def test_every_reason_leads_to_its_own_advice():
 ])
 def test_old_reasons_get_the_same_advice(reason, to_do):
     assert to_do in flow._to_do(reason)
+
+
+OFF_OR_LOOK = "결과에 원래 들어가는 글자이면 \"수정\"에서 \"AI 봇 오류 문구 점검\"을 끄고, 아니면 봇의 실행 기록을 확인하세요."
+
+
+@pytest.mark.parametrize("reason,first", [
+    ('색상.json: AI 봇 오류 문구가 있습니다. 찾은 글자: "properties".', "파일을 열어 찾은 글자를 확인하세요."),
+    ("색상.json: AI 봇 오류 문구가 있습니다.",  # saved by 0.1.0, which did not name what it had found
+     '파일을 열어 "$schema", "properties", PENDING_DELIVERY_NOTICE 중 어떤 글자가 있는지 확인하세요.'),
+])
+def test_advice_about_bot_errors_does_not_claim_that_the_bot_failed(reason, first):
+    assert flow._to_do(reason) == f"{first} {OFF_OR_LOOK}"
+    both = flow._to_do(reason + " 금지 단어가 있습니다. 찾은 단어: 실패.")
+    assert both == f"{first} {OFF_OR_LOOK} 파일을 열어 금지 단어가 있는 부분을 확인하세요."
 
 
 def test_a_normal_result_from_a_file_of_another_kind(world):

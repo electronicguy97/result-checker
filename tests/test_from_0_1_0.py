@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import engine
+import flow
 from conftest import at
 from store import Store
 from test_engine import HEAD, rows
@@ -75,6 +76,13 @@ def python(code, *args):
 NEW = str(ROOT / "src")
 
 
+def as_shown_now(shown, reason):
+    """What 0.1.0 shows, with the one advice that is worded in another way since. Advice is not saved."""
+    then, now = "봇이 결과 대신 오류 문구를 저장했습니다. 봇의 실행 기록을 확인하고 다시 실행하세요.", flow._to_do(reason)
+    assert str(shown).count(then) == 1
+    return [[part.replace(then, now) for part in line] for line in shown]
+
+
 @pytest.fixture
 def data(old, world):
     """Rules, results, a mark and settings, all written by 0.1.0."""
@@ -96,7 +104,7 @@ def test_everything_is_read_as_it_was(old, data):
     results = [tuple(r) for r in store.db.execute("SELECT * FROM results")]
     store.close()
     shown = [python(SHOW, code, data, at("12:30")) for code in (old, NEW)]
-    assert shown[0] == shown[1]
+    assert as_shown_now(shown[0], "AI 봇 오류 문구가 있습니다.") == shown[1]
     text = "\n".join(part for line in shown[1] for part in line)
     assert "08:40 생성, 5행: 일찍_1.csv" in text and "AI 봇 오류 문구 없음" in text, "texts of then stay"
     assert "false_alarm=True" in text and "sheet='실적'" in text and shown[1][-1] == ["07:30", "dark"]
@@ -126,7 +134,7 @@ def test_the_old_version_opens_what_this_one_wrote(old, data, world):
                for table in ("rules", "known", "results", "log", "settings")]
     store.close()
     shown = [python(SHOW, code, data, at("12:30")) for code in (old, NEW)]
-    assert shown[0] == shown[1] and "마감 전 점검에서는 정상이었습니다." in shown[0][0][1]
+    assert as_shown_now(shown[0], "AI 봇 오류 문구가 있습니다. 찾은 글자: x.") == shown[1] and "마감 전 점검에서는 정상이었습니다." in shown[0][0][1]
     world.write("일찍_2.csv", rows(6, "next"), at("08:40", 15))
     world.write("그대로_1.csv", rows(5, "same"), at("08:40", 15))
     got = {name: (state, reason) for name, state, reason in python(CHECK, old, data, at("09:01", 15))}

@@ -425,7 +425,9 @@ _CAUSES = (
      "파일을 열어 빠진 행이나 열을 확인하세요."),
     (("잘린 것으로",), "파일을 열어 글자가 잘린 칸을 확인하세요."),
     (("필수 단어가 없습니다", "있어야 할 단어가 없음"), "파일을 열어 빠진 내용을 확인하세요."),
-    (("AI 봇 오류 문구가 있습니다",), "봇이 결과 대신 오류 문구를 저장했습니다. 봇의 실행 기록을 확인하고 다시 실행하세요."),
+    (("AI 봇 오류 문구가 있습니다",),
+     "파일을 열어 찾은 글자를 확인하세요. 결과에 원래 들어가는 글자이면 \"수정\"에서 \"AI 봇 오류 문구 점검\"을 끄고, "
+     "아니면 봇의 실행 기록을 확인하세요."),
     (("금지 단어가 있습니다", "있으면 안 되는 단어가 있음"), "파일을 열어 금지 단어가 있는 부분을 확인하세요."),
 )
 
@@ -439,6 +441,8 @@ def _to_do(reason, ever_normal=True):
         if any(sign in about for sign in signs):
             return to_do
     to_dos = [to_do for signs, to_do in _CAUSES if any(sign in about for sign in signs)]
+    if "찾은 글자: " not in about:  # 0.1.0 did not name what it had found
+        to_dos = [t.replace("찾은 글자를", ", ".join(DEFAULT_BANNED) + " 중 어떤 글자가 있는지") for t in to_dos]
     if to_dos:
         return " ".join(to_dos)
     return NO_FILE_TO_DO + (
