@@ -72,7 +72,7 @@ Deleting a rule leaves the rule and its history in this file. To remove everythi
 
 On the page that opens, get ResultChecker-0.1.1.zip under Assets. The "Source code" files are not the app.
 
-SHA-256: `b4b055188b23f25d963c7e9dc858a534ce74ff9337f7e58cdaffd85cf0cfd50d` (to check it, run `Get-FileHash <file>` in PowerShell)
+SHA-256: `e84201b21fc8f3b1b33d8d1f7aca89838b423d8070519f7660e7a92766730f8a` (to check it, run `Get-FileHash <file>` in PowerShell)
 
 The app isn't code-signed, so Windows shows a warning the first time you run it. On a work PC, ask your IT team first. See the [install guide](INSTALL.md).
 
