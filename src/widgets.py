@@ -7,8 +7,9 @@ from math import ceil
 
 from PySide6.QtCore import QAbstractTableModel, QEvent, QItemSelectionModel, QModelIndex, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QPainter, QPen
-from PySide6.QtWidgets import (QAbstractItemView, QBoxLayout, QCheckBox, QComboBox, QHeaderView, QLabel, QPushButton,
-                               QRadioButton, QScrollArea, QSizePolicy, QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QCheckBox, QComboBox, QHeaderView, QLabel,
+                               QPushButton, QRadioButton, QScrollArea, QSizePolicy, QStyledItemDelegate, QTableView,
+                               QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
 import theme
@@ -242,6 +243,7 @@ class Button(QPushButton):
         self.kind, self.big = kind, big
         self.busy = False  # at work: it keeps the focus, but there is nothing to press
         self.target = self.aim = None  # what it acts on now, and when it was pressed: see acts_on_target
+        self.held = self.down = False  # with the mouse, which may leave it and come back; and in whichever way
         ready(self)
 
     def set_kind(self, kind):
@@ -281,14 +283,31 @@ class Button(QPushButton):
         else:
             super().keyPressEvent(event)
 
+    def mousePressEvent(self, event):
+        left = event.button() == Qt.LeftButton
+        self.held = self.held and not left
+        super().mousePressEvent(event)
+        self.held = self.held or left
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self.held = self.held and event.button() != Qt.LeftButton
+
 
 def acts_on_target(button, action):
-    """Call action(target) for a click, unless the button came to stand for something else while it was held."""
-    def released():
+    """Call action(target) for a click, unless the button came to stand for something else since it was first pressed.
+    Qt says pressed again when a mouse that holds the button comes back to it."""
+    def pressed():
+        if not button.down and not (button.held and QApplication.mouseButtons() & Qt.LeftButton):
+            button.aim = button.target
+        button.down = True
+
+    def clicked():
         if button.target is not None and button.target == button.aim:
             action(button.target)
-    button.pressed.connect(lambda: setattr(button, "aim", button.target))
-    button.clicked.connect(lambda *_: released())
+    button.pressed.connect(pressed)
+    button.released.connect(lambda: setattr(button, "down", False))
+    button.clicked.connect(lambda *_: clicked())
 
 
 def ready(control):

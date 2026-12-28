@@ -394,6 +394,69 @@ def test_a_button_that_is_held_with_the_mouse_acts_on_what_it_showed(driver, wor
     assert opened == ([] if gone or what == "mark" else ["가"] if what == "edit" else [a.folder])
 
 
+OUTSIDE = QPoint(-30, -30)
+
+
+@pytest.mark.parametrize("way", ["row", "gone", "same"])
+@pytest.mark.parametrize("what", ["mark", "edit", "folder"])
+def test_a_held_button_does_not_take_another_rule_when_the_mouse_comes_back(driver, world, monkeypatch, what, way):
+    a, b = judged(world, "가", PROBLEM), judged(world, "나", PROBLEM)
+    driver.show_list()
+    opened, app = [], driver.app
+    monkeypatch.setattr(app, "open_folder", lambda folder: opened.append(driver.under()[0]))
+    monkeypatch.setattr(app, "edit", lambda rule: opened.append(rule.name))
+    button = getattr(app.listing.pane, what)
+    app.listing.table.setFocus()
+    QTest.mousePress(button, Qt.LeftButton)
+    QTest.mouseMove(button, OUTSIDE)
+    assert not button.isDown()
+    if way == "row":
+        driver.key(Qt.Key_Down)
+    elif way == "gone":
+        world.store.delete_rule(a.id, world.time)
+        app.fill_list()
+    driver.settle(0.02)
+    for at_ in (button.rect().center(), OUTSIDE, button.rect().center()):
+        QTest.mouseMove(button, at_)
+    assert button.isDown()
+    QTest.mouseRelease(button, Qt.LeftButton)
+    driver.settle(0.02)
+    acted = lambda: [r.name for r in (a, b) if r.id in marks(world)] + opened  # noqa: E731
+    assert driver.under()[0] == ("가" if way == "same" else "나") and acted() == (["가"] if way == "same" else [])
+    if way != "same":
+        driver.click(button)
+        assert acted() == ["나"], "a new press is for what it shows now"
+
+
+def test_a_held_button_keeps_what_it_was_first_pressed_for(driver, world):
+    """The mouse holds it for one rule; then the list shows another, and the keyboard presses it, too."""
+    a, b = judged(world, "가", PROBLEM), judged(world, "나", PROBLEM)
+    driver.show_list()
+    app, mark = driver.app, driver.app.listing.pane.mark
+    QTest.mousePress(mark, Qt.LeftButton)
+    app.pick(b.id)
+    mark.setFocus(Qt.TabFocusReason)
+    QTest.keyClick(mark, Qt.Key_Space), QTest.keyClick(mark, Qt.Key_Return)
+    for at_ in (OUTSIDE, mark.rect().center()):
+        QTest.mouseMove(mark, at_)
+    QTest.mouseRelease(mark, Qt.LeftButton)
+    driver.settle(0.02)
+    assert driver.under()[0] == "나" and marks(world) == {}
+    for press in (mark.click, mark.animateClick, lambda: QTest.keyClick(mark, Qt.Key_Space),
+                  lambda: QTest.keyClick(mark, Qt.Key_Return)):  # the first two as a screen reader does it
+        before = set(marks(world))
+        press()
+        driver.wait(lambda: set(marks(world)) != before)
+        assert set(marks(world)) in ({b.id}, set())
+    QTest.mousePress(mark, Qt.LeftButton)
+    QTest.keyClick(mark, Qt.Key_Tab)
+    QTest.mouseMove(mark, OUTSIDE), QTest.mouseRelease(mark, Qt.LeftButton, Qt.NoModifier, OUTSIDE)
+    assert marks(world) == {}, "let go outside"
+    app.pick(a.id)
+    driver.click(mark)
+    assert set(marks(world)) == {a.id}
+
+
 def test_a_new_problem_that_the_list_chose_was_not_looked_at_yet(driver, world):
     a, b, c = (judged(world, name, state) for name, state in (("가", PROBLEM), ("나", NORMAL), ("다", NORMAL)))
     driver.show_list()
