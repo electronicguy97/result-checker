@@ -40,6 +40,7 @@ WRONG_FILES = "맞지 않는 파일 (마감마다 문제로 표시됨)", (("계�
 
 # step 2: the deadline
 MISSING_SHEET = "'{name}' 시트가 없습니다."
+NOT_READ = "파일을 읽지 못했습니다."
 DELETE_RULE = "규칙 삭제"
 BACK = "이전"
 NEXT = "다음"

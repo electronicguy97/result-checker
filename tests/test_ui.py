@@ -6,6 +6,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 from dataclasses import replace
@@ -1026,8 +1027,7 @@ def test_a_table_that_was_something_else_for_a_moment(driver, world, by, early):
         if by == "kind":
             choose_kind(driver, "엑셀", settle=not early)
         else:
-            driver.app.use_example(str(path))
-            early or driver.settle()
+            driver.example(path)
         driver.app.leave_setup()
         driver.settle()
         assert driver.app.page == "setup" and "예시 파일을 읽지 못해 저장할 수 없습니다." in driver.all_text()
@@ -1047,6 +1047,197 @@ def test_an_example_of_another_kind_is_explained(driver, world):
     driver.click(driver.app.next_buttons[0])
     assert "종류가 맞는지 확인하거나 다른 파일을 선택하세요." in driver.app.errors["pattern"].text()
     driver.look("종류가 다른 예시")
+
+
+# --- answers given while the example is read --------------------------------------------------
+
+class Reading:
+    """Holds the reading of files until it is let go."""
+
+    def __init__(self, driver, monkeypatch):
+        self.driver, self.started, self.go = driver, threading.Event(), threading.Event()
+        read = files.read_bytes
+
+        def wait(path):
+            self.started.set()
+            assert self.go.wait(10)
+            return read(path)
+        monkeypatch.setattr(files, "read_bytes", wait)
+
+    def press_next(self):
+        QTest.mouseClick(self.driver.app.next_buttons[0], Qt.LeftButton)
+        assert self.started.wait(5)
+
+    def finish(self):
+        self.go.set()
+        self.driver.settle()
+
+
+@pytest.fixture
+def unread_table(driver, world):
+    """The setup page of a Word rule turned into a table whose example can be read again by now."""
+    path = world.write("보고서.xlsx", excel(5), at("08:50", 13))
+    driver.app.edit(replace(word_rule(world), check_nonempty=False))
+    driver.settle()
+    release = exclusive_handle(path)
+    driver.example(path)
+    release()
+    driver.press(CONDITIONS)
+    return path
+
+
+def click(driver, box):
+    driver.app.scroll.ensureWidgetVisible(box, 0, 10)
+    driver.qt.processEvents()
+    QTest.mouseClick(box, Qt.LeftButton)
+
+
+CHANGES = {
+    "empty": (lambda app: app.vars["check_nonempty"], "check_nonempty", True),
+    "new": (lambda app: app.vars["check_new"], "check_new", False),
+    "day": (lambda app: app.days[6], "days", [0, 1, 2, 3, 4, 5]),
+}
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_a_box_that_is_clicked_while_the_example_is_read(driver, world, monkeypatch, unread_table, change):
+    box, field, value = CHANGES[change]
+    reading = Reading(driver, monkeypatch)
+    reading.press_next()
+    click(driver, box(driver.app))
+    reading.finish()
+    assert driver.app.page == "setup", "it does not go on with what it was not told"
+    assert "5행, 열" in driver.all_text() and getattr(driver.app.draft, field) == value
+    driver.click(driver.app.next_buttons[0])
+    driver.press("저장만 하기")
+    [saved] = world.store.rules()
+    assert (saved.kind, saved.opaque, getattr(saved, field)) == ("excel", False, value)
+
+
+def test_a_name_typed_while_the_example_is_read(driver, world, monkeypatch, unread_table):
+    driver.press(NAMES)
+    reading = Reading(driver, monkeypatch)
+    reading.press_next()
+    driver.app.name.setFocus()
+    driver.app.name.selectAll()
+    QTest.keyClicks(driver.app.name, "new name")
+    driver.app.pattern.setText("b*.xlsx")
+    reading.finish()
+    assert driver.app.page == "setup" and (driver.app.name.text(), driver.app.pattern.text()) == ("new name", "b*.xlsx")
+    driver.click(driver.app.next_buttons[0])
+    driver.press("저장만 하기")
+    assert [(r.name, r.pattern) for r in world.store.rules()] == [("new name", "b*.xlsx")]
+
+
+def test_a_half_typed_answer_stays_as_it_is(driver, world, monkeypatch, unread_table):
+    driver.press(NAMES)
+    reading = Reading(driver, monkeypatch)
+    reading.press_next()
+    driver.app.name.setText("")
+    click(driver, driver.app.vars["check_nonempty"])
+    reading.finish()
+    assert driver.app.page == "setup" and driver.app.name.text() == "" and driver.app.vars["check_nonempty"].isChecked()
+    assert "규칙 이름과 파일 이름을 입력하세요." in driver.texts()
+    driver.app.name.setText("이름")
+    driver.click(driver.app.next_buttons[0])
+    driver.press("저장만 하기")
+    [saved] = world.store.rules()
+    assert (saved.name, saved.check_nonempty, saved.opaque) == ("이름", True, False)
+
+
+def test_conditions_of_a_table_are_kept_while_another_kind_is_read(driver, world, monkeypatch):
+    """The kind is changed, and the user goes on answering before the file is read."""
+    path = world.write("보고서.csv", rows(5), at("08:50", 13))
+    driver.app.edit(world.rule("보고서.csv", name="보고서 봇", example=str(path)))
+    driver.settle()
+    driver.press(CONDITIONS)
+    reading = Reading(driver, monkeypatch)
+    choose_kind(driver, "일반 파일", settle=False)
+    assert reading.started.wait(5)
+    driver.app.vars["words"].setChecked(True)
+    driver.app.boxes["words"].setPlainText("합계")
+    driver.app.name.setText("새 이름")
+    driver.app.hour.setCurrentText("10")
+    reading.finish()
+    draft = driver.app.draft
+    assert (draft.words, draft.name, draft.time, draft.kind) == (["합계"], "새 이름", "10:00", "file")
+    assert driver.app.boxes["words"].toPlainText() == "합계" and driver.app.name.text() == "새 이름"
+
+
+@pytest.mark.parametrize("error", [files.Busy("다른 프로그램에서 사용 중인 파일입니다."), ValueError("뜻밖의 오류")])
+def test_answers_can_be_given_after_a_reading_that_failed(driver, world, monkeypatch, unread_table, error):
+    def fail(path):
+        raise error
+    with monkeypatch.context() as patch:
+        patch.setattr(files, "read_bytes", fail)
+        QTest.mouseClick(driver.app.next_buttons[0], Qt.LeftButton)
+        until = time.monotonic() + 5
+        while driver.pending and time.monotonic() < until:
+            driver.qt.processEvents()
+        driver.qt.processEvents()
+    assert len(driver.errors) == isinstance(error, ValueError)
+    driver.errors.clear()
+    assert driver.app.page == "setup"
+    click(driver, driver.app.vars["check_nonempty"])
+    driver.click(driver.app.next_buttons[0])
+    driver.press("저장만 하기")
+    [saved] = world.store.rules()
+    assert (saved.kind, saved.opaque, saved.check_nonempty) == ("excel", False, True)
+
+
+@pytest.mark.parametrize("leave", ["취소", "이전"])
+def test_a_reading_that_ends_after_the_page_was_left(driver, world, monkeypatch, leave):
+    path = world.write("보고서.csv", rows(5), at("08:50", 13))
+    driver.example(path)
+    page = driver.app.page
+    reading = Reading(driver, monkeypatch)
+    choose_kind(driver, "엑셀", settle=False)
+    QTest.mouseClick(driver.find(leave), Qt.LeftButton)
+    left = driver.app.page
+    reading.finish()
+    assert page == "setup" != left == driver.app.page
+
+
+@pytest.mark.parametrize("press", ["next", "kind"])
+def test_another_file_is_read_before_anything_else_is_done(driver, world, monkeypatch, press):
+    """What the page shows then still belongs to the file before. Answers that do not depend on the file stay."""
+    driver.app.edit(word_rule(world))
+    driver.settle()
+    driver.press(CONDITIONS)
+    path = world.write("매출_1.csv", rows(5), at("08:50", 13))
+    reading = Reading(driver, monkeypatch)
+    driver.app.use_example(str(path))
+    assert reading.started.wait(5)
+    click(driver, driver.app.vars["check_nonempty"])
+    click(driver, driver.app.days[6])
+    if press == "next":
+        QTest.mouseClick(driver.app.next_buttons[0], Qt.LeftButton)
+    else:
+        choose_kind(driver, "엑셀", settle=False)
+    reading.finish()
+    draft = driver.app.draft
+    assert driver.app.page == "setup" and (draft.example, draft.kind, draft.opaque) == (str(path), "csv", False)
+    assert draft.pattern == driver.app.pattern.text() != WORD
+    assert (draft.check_nonempty, draft.days) == (False, [0, 1, 2, 3, 4, 5])
+    assert not driver.app.vars["check_nonempty"].isChecked() and "5행, 열" in driver.all_text()
+
+
+def test_another_file_that_fails_to_be_read_does_not_hold_the_page(driver, world, monkeypatch):
+    driver.app.edit(word_rule(world))
+    driver.settle()
+    path = world.write("보고서.xlsx", excel(5), at("08:50", 13))
+    with monkeypatch.context() as patch:
+        patch.setattr(files, "read_bytes", lambda path: 1 / 0)
+        driver.app.use_example(str(path))
+        until = time.monotonic() + 5
+        while driver.pending and time.monotonic() < until:
+            driver.qt.processEvents()
+        driver.qt.processEvents()
+    assert isinstance(driver.errors.pop()[1], ZeroDivisionError) and "파일을 읽지 못했습니다." in driver.texts()
+    driver.click(driver.app.next_buttons[0])
+    driver.press("저장만 하기")
+    [saved] = world.store.rules()
+    assert (saved.kind, saved.opaque, saved.pattern) == ("excel", False, "보고서.xlsx")
 
 
 def test_going_on_before_the_example_is_read(driver, world):

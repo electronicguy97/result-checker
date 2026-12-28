@@ -33,6 +33,7 @@ LOOK_AT_IT = "state-unknown"
 EARLY_LOOK = ("state-early", "unknown", "unknown_bg")
 KINDS = {"file": "일반 파일", "csv": "CSV", "excel": "엑셀"}
 FIRST_SHEET = "(첫 번째 시트)"
+NOTHING_READ = {"error": "", "sheets": [], "header": [], "rows": None, "opaque": False, "modified": None}  # of an example
 STEPS = [W.STEP_FILE, W.STEP_WHEN, W.STEP_SAVE]
 REFRESH_MS, WATCH_MS = 30_000, 5_000
 WIDE, NARROW, WIDEST = 860, 720, 1000
@@ -112,6 +113,8 @@ class App(QWidget):
         self.checking = False
         self.auto = flow.AutoCheck(self.store, task_name, task_args, clock, shortcut)
         self.draft = self.example = None
+        self.reading = None  # stands for the reading of the example until step 2 shows what was read
+        self.new_file = False  # whether that is another file than the one of step 2
         self.unfolded, self.opened = set(), set()
         self.doubt = ""  # why the user should look at the name condition first
         self.folds, self.when_narrow = {}, []
@@ -441,13 +444,15 @@ class App(QWidget):
             self.unfolded.add("names")
         self.load_example()
 
-    def load_example(self, go_on=None):
-        """Read the example file, then show step 2. go_on is what to do after that."""
-        rule = self.draft
+    def load_example(self, same_file=False, go_on=False):
+        """Read the example file, then show step 2. If it is the file of the step 2 that is shown, all answers given
+        meanwhile stay. go_on: leave step 2 at once, unless there were any."""
+        rule, page = self.draft, self.page
+        self.reading, self.new_file = reading, _ = object(), not same_file
         self.setCursor(Qt.WaitCursor)
 
         def work():
-            info = {"error": "", "sheets": [], "header": [], "rows": None, "opaque": False, "modified": None}
+            info = dict(NOTHING_READ)
             try:
                 data, (_, mtime) = files.read_bytes(rule.example)
                 info["modified"] = datetime.fromtimestamp(mtime / 1e9)
@@ -465,15 +470,30 @@ class App(QWidget):
 
         def then(info):
             self.unsetCursor()
-            if self.draft is not rule:  # cancelled while reading
+            if self.reading is not reading or self.draft is None or page == "setup" != self.page:  # left while reading
                 return
-            self.example = info
+            if same_file:
+                try:
+                    self.keep_all()
+                except Mistake as e:  # half typed; "next" reads again
+                    self.show_mistake(e)
+                    return
+            elif page == "setup":
+                self.keep_what_is_valid()
+            changed = self.draft != rule
+            self.reading, self.new_file, self.example = None, False, info
             if not info["error"]:
-                rule.opaque = info["opaque"]
+                self.draft.opaque = info["opaque"]
             self.show_setup()
-            if go_on:
-                go_on()
-        self.in_background(work, then)
+            if go_on and flow.needs_example(self.store, self.draft):
+                self.show_mistake(flow.unread_example(self.draft, info["error"]))
+            elif go_on and not changed:
+                self.show_confirm()
+
+        def failed():
+            if page == "setup" and not same_file:  # what is shown belongs to the file before
+                then({**NOTHING_READ, "error": W.NOT_READ})
+        self.in_background(work, then, failed)
 
     # --- step frame ---------------------------------------------------------------------
 
@@ -730,16 +750,18 @@ class App(QWidget):
         page.addWidget(place)
 
     def kind_changed(self):
+        if self.new_file:
+            return
         try:
             self.keep_when()
             self.keep_conditions()
-            self.keep_names()
+            self.keep_names()  # last: it changes the kind
         except Mistake as e:
             self.kind.setCurrentText(KINDS[self.draft.kind])
             self.sheet.setCurrentText(self.draft.sheet or FIRST_SHEET)
             self.show_mistake(e)
             return
-        self.load_example()
+        self.load_example(same_file=True)
 
     def list_matches(self):
         now = self.clock.now()
@@ -868,6 +890,11 @@ class App(QWidget):
     def _sheet(combo):
         return "" if combo.currentText() == FIRST_SHEET else combo.currentText()
 
+    def keep_all(self):
+        self.keep_names()
+        self.keep_when()
+        self.keep_conditions()
+
     def keep_what_is_valid(self):
         for keep in (self.keep_when, self.keep_conditions):
             try:
@@ -902,23 +929,17 @@ class App(QWidget):
         self.scroll.ensureWidgetVisible(self.errors[key], 0, 20)
 
     def leave_setup(self):
+        if self.new_file:
+            return
         try:
-            self.keep_names()
-            self.keep_when()
-            self.keep_conditions()
+            self.keep_all()
         except Mistake as e:
             self.show_mistake(e)
             return
-        if flow.needs_example(self.store, self.draft):
-            self.load_example(self.leave_setup_once_read)  # it may be readable by now
+        if self.reading or flow.needs_example(self.store, self.draft):
+            self.load_example(same_file=True, go_on=True)  # not read yet, or perhaps readable by now
         else:
             self.show_confirm()
-
-    def leave_setup_once_read(self):
-        if flow.needs_example(self.store, self.draft):
-            self.show_mistake(flow.unread_example(self.draft, self.example["error"]))
-        else:
-            self.leave_setup()
 
     # --- step 3: confirm and save ------------------------------------------------------------------
 
