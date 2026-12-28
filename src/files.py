@@ -250,8 +250,9 @@ def _is_formula(value):
 class _Part:
     """One part of a workbook, unpacked in small pieces and only up to a limit."""
 
-    def __init__(self, part, archive):
+    def __init__(self, part, archive, counted):
         self.part, self.archive, self.size, self.limit = part, archive, 0, MAX_UNPACKED
+        self.counted = counted  # so much of it was unpacked, and counted for the archive, before
 
     def read(self, size=-1):
         if size < 0:  # to be held in memory whole
@@ -259,7 +260,7 @@ class _Part:
             return b"".join(iter(lambda: self.read(PIECE), b""))
         piece = self.part.read(min(size, PIECE))
         self.size += len(piece)
-        self.archive.unpacked += len(piece)
+        self.archive.unpacked += max(0, min(len(piece), self.size - self.counted))
         if self.size > self.limit or self.archive.unpacked > MAX_UNPACKED:
             raise _too_large()
         return piece
@@ -275,11 +276,19 @@ class _Part:
 
 
 class _Parts(zipfile.ZipFile):
-    unpacked = 0  # by all parts together; the sizes written in the file may be wrong
+    def __init__(self, file):
+        super().__init__(file)
+        self.unpacked = 0  # by all parts together; the sizes written in the file may be wrong
+        self.opened = {}
 
     def open(self, name, *args, **kw):
+        """A part counts once although openpyxl opens a sheet twice: for its size, and for its rows. From the third time
+        on it counts again, because any number of sheets may name the same part."""
         _check_method(self.getinfo(name))
-        return _Part(super().open(name, *args, **kw), self)
+        before = self.opened.setdefault(name, [])
+        part = _Part(super().open(name, *args, **kw), self, before[0].size if len(before) == 1 else 0)
+        before.append(part)
+        return part
 
 
 class _Reader(ExcelReader):

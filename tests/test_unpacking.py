@@ -109,9 +109,43 @@ def test_a_workbook_is_read_up_to_the_limit(monkeypatch, read):
     with pytest.raises(files.Unreadable, match=TOO_LARGE) as error:
         read(data)
     assert not isinstance(error.value, files.Broken)
-    whole = sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(data)).infolist())
-    monkeypatch.setattr(files, "MAX_UNPACKED", 2 * whole)  # the beginning of a sheet is read twice
+
+
+def sizes(data):
+    return {part.filename: part.file_size for part in zipfile.ZipFile(io.BytesIO(data)).infolist()}
+
+
+@pytest.mark.parametrize("read", READERS.values(), ids=READERS)
+@pytest.mark.parametrize("content", [excel(5), excel(3000), [["합계"], ["=1+1"]]], ids=["small", "large", "formula"])
+def test_every_part_counts_once(monkeypatch, read, content):
+    """openpyxl opens a sheet twice: for its size, and for its rows."""
+    data, opened, real = workbook(content), set(), files._Parts.open
+    monkeypatch.setattr(files._Parts, "open", lambda parts, name, *a: opened.add(name) or real(parts, name, *a))
     read(data)
+    if read is READERS["fingerprint"]:
+        opened = {name for name in sizes(data) if not name.startswith("docProps/")}
+    whole = sum(sizes(data)[name] for name in opened)
+    monkeypatch.setattr(files, "MAX_UNPACKED", whole)
+    read(data)
+    if read is not files.sheet_names:  # which reads only the beginning of a sheet
+        monkeypatch.setattr(files, "MAX_UNPACKED", whole - 1)
+        with pytest.raises(files.Unreadable, match=TOO_LARGE):
+            read(data)
+
+
+@pytest.mark.parametrize("read", [READERS["parse"], READERS["sheet names"]])
+def test_a_part_does_not_count_once_for_any_number_of_sheets(monkeypatch, read):
+    """A thousand sheets may name the same part."""
+    data = workbook()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        parts = {name: z.read(name) for name in z.namelist()}
+    book = parts["xl/workbook.xml"]
+    sheet = book[book.index(b"<sheet "):book.index(b"/>", book.index(b"<sheet ")) + 2]
+    parts["xl/workbook.xml"] = book.replace(sheet, b"".join(
+        sheet.replace(b'name="Sheet"', b'name="S%d"' % i) for i in range(1000)))
+    monkeypatch.setattr(files, "MAX_UNPACKED", 2 * sum(map(len, parts.values())))
+    with pytest.raises(files.Unreadable, match=TOO_LARGE):
+        read(packed(parts))
 
 
 @pytest.mark.parametrize("read", READERS.values(), ids=READERS)
