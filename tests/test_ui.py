@@ -1,11 +1,14 @@
 """Clicks through the real window with a virtual clock and a fake Task Scheduler. test_scales.py looks at the sizes."""
 
+import io
 import os
 import re
 import sqlite3
 import subprocess
 import sys
 import time
+import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -22,6 +25,7 @@ import ui
 import windows
 from conftest import at, exclusive_handle
 from test_engine import excel, rows
+from test_unpacking import packed
 from widgets import Combo, ResultRow
 
 SRC = Path(__file__).parent.parent / "src"
@@ -889,6 +893,146 @@ def test_unreadable_and_opaque_examples(driver, world):
     assert "행 수와 단어를 점검할 수 없는 형식입니다" in driver.all_text()
     driver.press("계속 진행")
     assert "내용은 점검할 수 없는 형식입니다" in driver.all_text()
+
+
+WORD = "보고서.docx"
+
+
+def word_rule(world):
+    """A rule whose content is not looked at, on purpose."""
+    example = world.write(WORD, b"PK word", at("08:50", 13))
+    return world.rule(WORD, name="보고서 봇", example=str(example), opaque=True)
+
+
+def unread(world, monkeypatch, why):
+    """(example file, what puts it right) for a table that cannot be read for this reason."""
+    path = world.write("보고서.csv" if why == "locked csv" else "보고서.xlsx",
+                       "이름\n가\n" if why == "locked csv" else excel(5), at("08:50", 13))
+    if why.startswith("locked"):
+        return path, exclusive_handle(path)
+    if why == "too large":
+        monkeypatch.setattr(files, "MAX_UNPACKED", limit := 1000)
+        return path, lambda: monkeypatch.setattr(files, "MAX_UNPACKED", limit * 1000)
+    good = path.read_bytes()
+    with zipfile.ZipFile(io.BytesIO(good)) as z:
+        path.write_bytes(packed({name: z.read(name) for name in z.namelist()}, zipfile.ZIP_BZIP2))
+    return path, lambda: path.write_bytes(good)
+
+
+UNREAD = {
+    "locked": ("다른 프로그램에서 사용 중인 파일입니다.", "파일을 사용 중인 프로그램을 닫고"),
+    "locked csv": ("다른 프로그램에서 사용 중인 파일입니다.", "파일을 사용 중인 프로그램을 닫고"),
+    "too large": ("압축을 풀면 너무 커서 읽을 수 없는 파일입니다.", "다른 파일을 선택하세요."),
+    "packing": ("엑셀이 쓰지 않는 방식으로 압축되어", "엑셀에서 다시 저장한 뒤"),
+}
+
+
+@pytest.mark.parametrize("why", UNREAD)
+@pytest.mark.parametrize("save", ["저장만 하기", "저장 후 자동 점검 켜기", "저장"])
+def test_a_rule_does_not_become_a_table_whose_content_nobody_read(driver, world, monkeypatch, why, save):
+    rule = word_rule(world)
+    if save == "저장":
+        driver.tasks["시험용"] = []
+        driver.settle(0.5)
+    example, put_right = unread(world, monkeypatch, why)
+    try:
+        driver.app.edit(rule)
+        driver.settle()
+        driver.example(example)
+        for _ in range(2):
+            driver.click(driver.app.next_buttons[0])
+            assert driver.app.page == "setup" and "예시 파일을 읽지 못해 저장할 수 없습니다." in driver.all_text()
+            assert all(text in driver.app.errors["pattern"].text() for text in UNREAD[why])
+        driver.look("읽지 못한 예시")
+        assert world.store.rules() == [rule]
+    finally:
+        put_right()
+    driver.click(driver.app.next_buttons[0])
+    driver.press(save)
+    [saved] = world.store.rules()
+    assert (saved.name, saved.example, saved.opaque) == (rule.name, str(example), False) and saved.kind != "file"
+
+
+def test_only_the_kind_is_changed_to_one_the_file_is_not(driver, world):
+    """Of a rule that is there, and of a new one."""
+    for rule in (word_rule(world), None):
+        if rule:
+            driver.app.edit(rule)
+            driver.settle()
+        else:
+            driver.press("취소")
+            driver.app.draft = None
+            driver.example(world.folder / WORD)
+        driver.press(NAMES)
+        driver.app.kind.setCurrentText("엑셀")
+        driver.app.kind.activated.emit(driver.app.kind.currentIndex())
+        driver.settle()
+        driver.click(driver.app.next_buttons[0])
+        assert driver.app.page == "setup" and "예시 파일을 읽지 못해" in driver.all_text()
+        assert [(r.kind, r.opaque) for r in world.store.rules()] == [("file", True)]
+        driver.app.kind.setCurrentText("일반 파일")
+        driver.app.kind.activated.emit(driver.app.kind.currentIndex())
+        driver.settle()
+        driver.click(driver.app.next_buttons[0])
+        assert driver.app.page == "confirm"
+
+
+def test_going_on_before_the_example_is_read(driver, world):
+    rule = word_rule(world)
+    world.write("보고서.xlsx", excel(5), at("08:50", 13))
+    driver.app.edit(replace(rule, example=str(world.folder / "보고서.xlsx")))
+    driver.settle()
+    driver.app.kind.setCurrentText("엑셀")
+    driver.app.kind.activated.emit(driver.app.kind.currentIndex())
+    driver.app.leave_setup()
+    driver.settle()
+    driver.press("저장만 하기")
+    [saved] = world.store.rules()
+    assert (saved.kind, saved.opaque) == ("excel", False)
+
+
+@pytest.mark.parametrize("name,content", [
+    (WORD, b"PK word"), ("묶음.zip", b"PK zip"), ("표.xls", b"\xd0\xcf"), ("글.txt", "끝"), ("표.csv", "이름\n가\n"),
+    ("표.xlsx", [["이름"], ["가"]])])
+@pytest.mark.parametrize("example", ["readable", "locked", "deleted"])
+def test_a_rule_that_stays_what_it_is_can_always_be_saved(driver, world, name, content, example):
+    path = world.write(name, content, at("08:50", 13))
+    driver.example(path)
+    driver.click(driver.app.next_buttons[0])
+    driver.press("저장만 하기")
+    [made] = world.store.rules()
+    assert made.opaque == (made.kind == "file" and name != "글.txt")
+    release = exclusive_handle(path) if example == "locked" else lambda: None
+    if example == "deleted":
+        path.unlink()
+    try:
+        driver.app.edit(made)
+        driver.settle()
+        driver.press(NAMES)
+        driver.app.name.setText("새 이름")
+        driver.click(driver.app.next_buttons[0])
+        driver.press("저장만 하기")
+    finally:
+        release()
+    [saved] = world.store.rules()
+    assert saved == replace(made, name="새 이름")
+
+
+@pytest.mark.parametrize("example", ["deleted", "readable"])
+def test_a_rule_that_was_saved_that_way_before(driver, world, example):
+    """0.1.0 could save it. Changing it is not blocked, and reading its example puts it right."""
+    path = world.write("보고서.xlsx", excel(5), at("08:50", 13))
+    rule = world.rule("보고서.xlsx", name="보고서 봇", example=str(path), opaque=True)
+    if example == "deleted":
+        path.unlink()
+    driver.app.edit(rule)
+    driver.settle()
+    driver.press(NAMES)
+    driver.app.name.setText("새 이름")
+    driver.click(driver.app.next_buttons[0])
+    driver.press("저장만 하기")
+    [saved] = world.store.rules()
+    assert (saved.name, saved.opaque) == ("새 이름", example == "deleted")
 
 
 # --- light and dark ------------------------------------------------------------------

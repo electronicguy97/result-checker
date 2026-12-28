@@ -823,6 +823,23 @@ def test_reading_does_not_block_the_bot(tmp_path):
     assert (tmp_path / "b.txt").read_text() == "new"
 
 
+@pytest.mark.parametrize("name,content", [("결과.xlsx", [["이름"]]), ("결과.csv", "이름\n"), ("결과.xlsx", b"broken")])
+def test_a_table_whose_content_is_not_looked_at_says_so(world, name, content):
+    """0.1.0 could save such a rule by mistake. The verdict stays; the reason says what to do."""
+    rule = world.rule("*." + name.split(".")[1], opaque=True)
+    world.write(name, content, at("08:50"))
+    [(state, reason)] = world.check(at("09:01"))
+    assert state == "정상" and reason == (
+        f"08:50 수정: {name}. 표의 내용은 점검하지 않았습니다. \"수정\"에서 예시 파일을 다시 선택하세요")
+    assert world.notices == [] and world.store.rule(rule.id) == rule, "what is saved is not changed"
+
+
+def test_a_file_that_is_no_table_is_as_before(world):
+    world.rule("*.docx", opaque=True)
+    world.write("결과.docx", b"PK word", at("08:50"))
+    assert world.check(at("09:01")) == [("정상", "08:50 수정: 결과.docx")]
+
+
 def test_real_slow_writer_is_seen_while_the_file_is_still_open(tmp_path):
     code = ("import sys,time\nf=open(sys.argv[1],'w')\n"
             "for i in range(40): f.write('x'*100); f.flush(); time.sleep(0.05)")

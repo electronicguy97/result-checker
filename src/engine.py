@@ -259,6 +259,8 @@ def _judge(rule, name, stat, before, deadline, known, passed=None, source_until=
             verdict.checked.insert(0, "새 파일" + (" (같은 내용 허용)" if rule.allow_same else ""))
         if rule.opaque:
             verdict.checked.append("내용 점검 안 함")
+            if rule.kind != "file":  # never meant: the example could not be read when it became a table
+                verdict.reason += ". 표의 내용은 점검하지 않았습니다. \"수정\"에서 예시 파일을 다시 선택하세요"
     else:
         verdict.reason = f"{name}: {verdict.reason}"
     return verdict

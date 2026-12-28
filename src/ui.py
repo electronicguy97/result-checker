@@ -441,8 +441,8 @@ class App(QWidget):
             self.unfolded.add("names")
         self.load_example()
 
-    def load_example(self):
-        """Read the example file, then show step 2."""
+    def load_example(self, go_on=None):
+        """Read the example file, then show step 2. go_on is what to do after that."""
         rule = self.draft
         self.setCursor(Qt.WaitCursor)
 
@@ -471,6 +471,8 @@ class App(QWidget):
             if not info["error"]:
                 rule.opaque = info["opaque"]
             self.show_setup()
+            if go_on:
+                go_on()
         self.in_background(work, then)
 
     # --- step frame ---------------------------------------------------------------------
@@ -907,7 +909,16 @@ class App(QWidget):
         except Mistake as e:
             self.show_mistake(e)
             return
-        self.show_confirm()
+        if flow.needs_example(self.store, self.draft):
+            self.load_example(self.leave_setup_once_read)  # it may be readable by now
+        else:
+            self.show_confirm()
+
+    def leave_setup_once_read(self):
+        if flow.needs_example(self.store, self.draft):
+            self.show_mistake(flow.unread_example(self.example["error"]))
+        else:
+            self.leave_setup()
 
     # --- step 3: confirm and save ------------------------------------------------------------------
 
