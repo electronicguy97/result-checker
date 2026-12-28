@@ -119,7 +119,7 @@ class App(QWidget):
         self.notices_off = self.asking = False  # whether Windows hides our notifications, and whether we are asking
         self.shown = None
 
-        self.setWindowTitle(NAME)
+        self.setWindowTitle(f"{NAME} {W.VERSION}")
         self.setWindowIcon(QIcon(windows.ICON))
         room = QApplication.primaryScreen().availableGeometry()
         self.setMinimumSize(min(NARROW, room.width()), min(489, room.height() - 40))

@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "src"))
 import engine  # noqa: E402
 import hidden  # noqa: E402
 import toast  # noqa: E402
+import words  # noqa: E402
 from shot import capture  # noqa: E402
 from store import Rule, Store  # noqa: E402
 from window import Program, u  # noqa: E402
@@ -85,6 +86,7 @@ def size(width, height):
 
 def shot(name):
     """Four pictures: light and dark, normal and smallest. The page must survive all of it."""
+    assert [title for h, _, title in app.windows() if h == main] == [f"결과 확인 도구 {words.VERSION}"]
     for theme, folder in (("밝게", "light"), ("어둡게", "dark")):
         app.press(main, theme)
         (shots / folder).mkdir(exist_ok=True)

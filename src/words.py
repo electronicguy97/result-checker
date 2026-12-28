@@ -1,6 +1,7 @@
 """Every text of the window. flow.py has the questions and advice, engine.py and files.py the reasons they save."""
 
 # everywhere
+VERSION = "0.1.1"  # shown in the title of the window; the only place where it is written
 CANCEL = "취소"
 OK = "확인"
 ERROR = (

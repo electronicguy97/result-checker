@@ -1,6 +1,7 @@
 """Clicks through the real window with a virtual clock and a fake Task Scheduler. test_scales.py looks at the sizes."""
 
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -82,6 +83,25 @@ def test_first_time_user_makes_a_rule_and_turns_checking_on(driver, world):
     driver.press("자동 점검 켜짐")  # the switch, off without a question
     assert driver.tasks == {} and "자동 점검을 켜야 점검이 시작됩니다. 켠 뒤에는 창을 닫아도 됩니다." in driver.texts()
     assert "점검한 조건" in driver.all_text(), "the opened line stays open"
+
+
+def test_the_title_of_the_window_says_the_version(driver, world):
+    import words
+    title = "결과 확인 도구 " + words.VERSION
+    assert re.fullmatch(r"\d+\.\d+\.\d+", words.VERSION)
+    assert "점검할 수 있는 파일" in driver.texts() and driver.app.windowTitle() == title, "the first page, without rules"
+    path = world.write("매출_1.csv", rows(5), at("08:42", 13))
+    rule = world.rule("매출_*.csv", example=str(path))
+    driver.show_list()
+    assert driver.find("지금 점검") and driver.app.windowTitle() == title
+    driver.app.edit(rule)
+    driver.settle()
+    assert "규칙 수정" in driver.texts() and driver.app.windowTitle() == title
+    assert words.VERSION not in driver.all_text(), "in one place only"
+    # what Windows and earlier versions know the program by has no number
+    assert (windows.TASK_NAME, toast.NAME, toast.APP_ID) == ("결과 확인 도구 자동 점검", "결과 확인 도구", "ResultChecker")
+    found = [p.name for p in SRC.glob("*.py") if words.VERSION in p.read_text(encoding="utf-8")]
+    assert found == ["words.py"], "written once"
 
 
 def test_saving_without_automatic_checking_leaves_it_off(driver, world):
