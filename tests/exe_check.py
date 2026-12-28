@@ -41,7 +41,7 @@ def put(path, content, when):
     os.utime(path, (when.timestamp(),) * 2)
 
 
-def case(name, state, reason, filename, content, old=None, touch=False, at=None, lock=False, missing=False, **kw):
+def case(name, state, reason, filename, content, old=None, touch=False, at=None, lock=False, missing=False, then=None, **kw):
     folder = work / name
     folder.mkdir()
     old_time = now - timedelta(hours=26)
@@ -55,6 +55,10 @@ def case(name, state, reason, filename, content, old=None, touch=False, at=None,
         os.utime(folder / filename.replace("새", "옛"), (made.timestamp(),) * 2)
     if content is not None:
         put(folder / filename, content, at or made)
+    if then is not None:  # passes before the deadline, and is different at the deadline
+        rule = store.rules()[-1]
+        assert engine._settle(store, rule, engine._snapshot_or_empty(rule), now - timedelta(minutes=20))[0][1] == N
+        put(folder / filename, then, now - timedelta(minutes=10))
     if lock:
         releases.append(exclusive_handle(folder / filename))
     if missing:
@@ -87,6 +91,9 @@ case("정상 마감 직전", N, "수정: 새.txt", "새.txt", "끝", at=deadline
 case("정상 같은 내용 허용", N, "5행", "새.csv", rows(5), old=rows(5), allow_same=True)
 case("불가 폴더 없음", U, "폴더를 열 수 없습니다.", "새.csv", None, missing=True)
 case("불가 깨진 엑셀", U, "엑셀 파일을 열 수 없습니다.", "새.xlsx", b"PK broken")
+case("마감 전 통과 뒤 비워짐", P, "빈 파일입니다(0바이트). 마감 전 점검에서는 정상이었습니다.", "새.csv", rows(5), then=b"")
+case("마감 전 통과 뒤 깨짐", P, "손상됐거나", "새.xlsx", excel(5), then=b"PK broken")
+case("마감 전 통과 뒤 바뀜", N, "7행", "새.csv", rows(5), then=rows(7))
 case("대기 잠긴 파일", None, "사용 중인 파일입니다.", "새.csv", rows(5), lock=True)
 
 menu = work / "시작 메뉴"
