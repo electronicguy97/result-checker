@@ -27,7 +27,7 @@ On a PC with **Smart App Control** on, the app may be blocked with no way to run
 3. On **저장 전 확인** (Review), check the details. If it says this deadline's file already exists, choose which deadline to start from.
 4. Click **저장 후 자동 점검 켜기** (Save and turn on automatic checking).
 
-The first verdict comes at the deadline you chose. Turning on automatic checking adds "결과 확인 도구" to the Start menu and a task to Windows Task Scheduler. It doesn't need administrator rights.
+The first verdict comes at the deadline you chose at the latest. A file that meets the conditions earlier shows as "정상" (OK) right away and is looked at once more after the deadline. Turning on automatic checking adds "결과 확인 도구" to the Start menu and a task to Windows Task Scheduler. It doesn't need administrator rights.
 
 Every day at 18:00 you get a "점검 중" (Checking) notification. If it doesn't come, open the app and look.
 

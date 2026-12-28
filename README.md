@@ -20,6 +20,7 @@ This is a free preview. It is new, and much of it was made with AI. **The app's 
 - Checks that the file isn't empty
 - Checks CSV and Excel files for conditions such as required columns (off until you turn it on)
 - Checks every 5 minutes with automatic checking on, even with the window closed
+- Looks once more after the deadline at a file that passed early. If it is now empty, damaged, or no longer meets your conditions, the result changes to "문제 있음" (Problem) and you get a notification
 
 It only reads your files and never sends them anywhere.
 
@@ -45,6 +46,11 @@ Tested on one PC only (the Windows 11 PC it was made on). It hasn't been tried o
 - It reports missing rows or columns only if you turn on the table conditions.
 - For PDF, Word, and image files, it checks only that the file exists, isn't empty, and is new.
 - A file with exactly the same content as an earlier result doesn't count as new.
+- It tells new files by the time they were last modified. If you edit and save yesterday's file, it counts as a new result.
+- Even if you choose an Excel sheet, whether the file is new is decided by the whole workbook. A change in another sheet counts too.
+- The look after the deadline happens only if a check runs within 15 minutes of it. If the file is gone or can't be read by then, the result stays "정상" (OK) and the reason says so.
+- "AI 봇 오류 문구" (AI bot error text) looks for three strings only: `"$schema"`, `"properties"`, and `PENDING_DELIVERY_NOTICE`. It doesn't find other error messages. If your results always contain a certain word, set it as a required word (필수 단어).
+- The first row of a table is taken as the header. If there is a title row above the header, set the minimum rows (최소 행 수) to 2 so that a table with no data is caught. You can't use required columns (필수 열) with such a table.
 - It can't check files larger than 50 MB.
 - It guesses the naming pattern from the file you pick. Look over the list of matching files before you save.
 - It looks only in the folder you pick, not in subfolders.
