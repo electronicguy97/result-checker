@@ -30,6 +30,7 @@ def driver(world, monkeypatch):
     world.time = at("09:02")
     world.store.set("last_check", at("09:01").isoformat())
     d.said = []
+    d.app.looking = None  # what a test makes before its first show_list was there when the window opened
     for module in (ui, widgets):
         monkeypatch.setattr(module, "announce", lambda _, text: d.said.append(text))
     yield d
@@ -197,7 +198,7 @@ def test_the_list_opens_with_the_first_row_that_needs_a_look(driver, world):
     problem = judged(world, "문제", PROBLEM)
     refresh(driver)
     assert driver.under()[0] == "문제", "4: nothing was chosen, and something needs a look"
-    assert not driver.app.by_user and driver.app.unseen == {2}
+    assert not driver.app.by_user and driver.app.unseen == {2, 3}, "and it may not have been noticed"
     becomes(world, problem, NORMAL)
     refresh(driver)
     assert driver.under()[0] == "불가", "3: the row that the program chose is in order now"
@@ -318,6 +319,93 @@ def test_a_new_problem_while_the_part_under_the_table_is_read(driver, world):
     assert seen(driver, chosen_row(driver)) and listing.table.currentIndex().row() == 0
     listing.pane.name.setFocus()
     assert driver.key(Qt.Key_Tab) is listing.pane.next
+
+
+def marks(world):
+    return {row["rule_id"]: row["false_alarm_at"] for row in world.store.db.execute("SELECT * FROM results") if row["false_alarm_at"]}
+
+
+@pytest.mark.parametrize("large", [False, True])
+@pytest.mark.parametrize("what", ["mark", "edit", "folder"])
+def test_a_button_never_acts_on_a_rule_that_took_the_place_of_another(driver, world, monkeypatch, what, large):
+    """The list chose a; its problem goes while the keyboard is on a button, and b gets one."""
+    a, b = judged(world, "가", PROBLEM), judged(world, "나", NORMAL)
+    driver.show_list()
+    small(driver) if large else None
+    opened, app = [], driver.app
+    monkeypatch.setattr(app, "open_folder", opened.append)
+    monkeypatch.setattr(app, "edit", lambda rule: opened.append(rule.name))
+    button = getattr(app.listing.pane, what)
+    app.listing.table.setFocus()
+    driver.key(Qt.Key_Return)
+    while app.focusWidget() is not button:
+        driver.key(Qt.Key_Tab)
+    becomes(world, a, NORMAL), becomes(world, b, PROBLEM)
+    refresh(driver)
+    assert driver.under() == ("가", "정상"), "the user was about to do something with it"
+    assert "새로 확인이 필요합니다: 나" in driver.said and app.unseen == {b.id}
+    if what == "mark":
+        assert not button.isVisible() and app.focusWidget() is (app.listing.pane.name if large else app.listing.table)
+    driver.key(Qt.Key_Return)
+    assert marks(world) == {} and "나" not in opened
+
+
+def test_a_button_never_acts_on_another_result_of_the_same_rule(driver, world):
+    rule, other = judged(world, "가", PROBLEM), judged(world, "나", PROBLEM)
+    driver.show_list()
+    pane = driver.app.listing.pane
+    pane.mark.setFocus(Qt.TabFocusReason)
+    QTest.keyPress(pane.mark, Qt.Key_Space)
+    becomes(world, rule, NORMAL)
+    becomes(world, rule, PROBLEM, "빈 파일입니다(0바이트).")
+    refresh(driver)
+    assert driver.under() == ("가", "문제 있음") and driver.app.focusWidget() is driver.app.listing.table
+    QTest.keyRelease(pane.mark, Qt.Key_Space)
+    driver.key(Qt.Key_Space)
+    assert marks(world) == {}, "it was about the one before"
+    pane.mark.setFocus(Qt.TabFocusReason)
+    driver.key(Qt.Key_Return)
+    assert set(marks(world)) == {rule.id} and driver.app.focusWidget() is pane.mark, "the same result: the keyboard stays"
+    driver.key(Qt.Key_Return)
+    assert marks(world) == {}
+
+
+@pytest.mark.parametrize("gone", [False, True])
+@pytest.mark.parametrize("what", ["mark", "edit", "folder"])
+def test_a_button_that_is_held_with_the_mouse_acts_on_what_it_showed(driver, world, monkeypatch, what, gone):
+    a, b = judged(world, "가", PROBLEM), judged(world, "나", PROBLEM)
+    driver.show_list()
+    opened, app = [], driver.app
+    monkeypatch.setattr(app, "open_folder", opened.append)
+    monkeypatch.setattr(app, "edit", lambda rule: opened.append(rule.name))
+    button = getattr(app.listing.pane, what)
+    QTest.mousePress(button, Qt.LeftButton)
+    if gone:
+        world.store.delete_rule(a.id, world.time)
+    else:
+        becomes(world, a, NORMAL)
+        becomes(world, a, PROBLEM, "빈 파일입니다(0바이트).") if what == "mark" else None
+    app.fill_list()  # as if the timer did not notice the mouse
+    driver.settle(0.02)
+    QTest.mouseMove(button)
+    QTest.mouseRelease(button, Qt.LeftButton)
+    driver.settle(0.02)
+    assert driver.under()[0] == ("나" if gone else "가") and marks(world) == {}
+    assert opened == ([] if gone or what == "mark" else ["가"] if what == "edit" else [a.folder])
+
+
+def test_a_new_problem_that_the_list_chose_was_not_looked_at_yet(driver, world):
+    a, b, c = (judged(world, name, state) for name, state in (("가", PROBLEM), ("나", NORMAL), ("다", NORMAL)))
+    driver.show_list()
+    assert driver.under()[0] == "가" and driver.app.unseen == set(), "it was there when the window opened"
+    becomes(world, a, NORMAL), becomes(world, b, PROBLEM)
+    refresh(driver)
+    assert driver.under()[0] == "나" and driver.app.unseen == {b.id}
+    assert "새로 확인이 필요합니다: 나" in driver.texts() and driver.said == ["새로 확인이 필요합니다: 나"]
+    refresh(driver)
+    assert driver.app.unseen == {b.id} and len(driver.said) == 1
+    driver.press("보기")
+    assert driver.app.unseen == set() and not driver.app.listing.new.isVisible() and driver.app.by_user
 
 
 def test_what_was_looked_at_is_not_new_any_more(driver, world):
@@ -582,7 +670,7 @@ def test_the_title_is_said_when_it_changes(driver, world):
     assert driver.said == []
     becomes(world, rule, PROBLEM)
     refresh(driver), refresh(driver)
-    assert driver.said == ["확인 필요 1건"]
+    assert driver.said == ["새로 확인이 필요합니다: 가", "확인 필요 1건"]
 
 
 def test_a_real_announcement_does_no_harm(world, monkeypatch):
@@ -612,7 +700,6 @@ def test_the_last_line_leaves_out_what_does_not_fit(driver, world):
 def test_the_smallest_window_shows_four_rows_and_everything_about_the_rule(driver, world):
     for i in range(7):
         judged(world, f"봇 {i}", PROBLEM if i < 2 else NORMAL)
-    driver.app.looking = None  # as when the window opens
     driver.show_list()
     driver.app.resize(720, 489)
     driver.settle()

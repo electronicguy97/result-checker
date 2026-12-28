@@ -241,6 +241,7 @@ class Button(QPushButton):
         super().__init__(text)
         self.kind, self.big = kind, big
         self.busy = False  # at work: it keeps the focus, but there is nothing to press
+        self.target = self.aim = None  # what it acts on now, and when it was pressed: see acts_on_target
         ready(self)
 
     def set_kind(self, kind):
@@ -279,6 +280,15 @@ class Button(QPushButton):
             self.click()
         else:
             super().keyPressEvent(event)
+
+
+def acts_on_target(button, action):
+    """Call action(target) for a click, unless the button came to stand for something else while it was held."""
+    def released():
+        if button.target is not None and button.target == button.aim:
+            action(button.target)
+    button.pressed.connect(lambda: setattr(button, "aim", button.target))
+    button.clicked.connect(lambda *_: released())
 
 
 def ready(control):
@@ -750,7 +760,7 @@ class Pane(QWidget):
         super().__init__()
         self.name, self.count, self.next = Text(style="name"), Text(style="small", ink="sub", single=True), Button("")
         self.facts, self.view = Facts(8), QScrollArea()
-        self.folder, self.edit, self.mark = Button(W.OPEN_FOLDER), Button(W.EDIT), Button("", "quiet")
+        self.folder, self.edit, self.mark = self.aimed = Button(W.OPEN_FOLDER), Button(W.EDIT), Button("", "quiet")
         self.view.setWidget(self.facts)
         self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.view.viewport().setAutoFillBackground(False)

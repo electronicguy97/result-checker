@@ -23,8 +23,8 @@ from engine import NORMAL, PROBLEM, UNKNOWN, when
 from flow import LATE_HOURS, Mistake, deadline_text
 from store import DEFAULT_BANNED, Store
 from theme import high, px
-from widgets import (Band, Button, Check, Combo, Fill, FocusRing, Icon, Line, ListPage, Radio, Switch, Text, announce,
-                     control_high, is_narrow, width_of)
+from widgets import (Band, Button, Check, Combo, Fill, FocusRing, Icon, Line, ListPage, Radio, Switch, Text,
+                     acts_on_target, announce, control_high, is_narrow, width_of)
 
 NAME = "결과 확인 도구"
 # The groups of summary.py: picture, style of the name, color of the result, color of the state
@@ -205,9 +205,11 @@ class App(QWidget):
         on_click(listing.notices.button, self.open_notices)
         on_click(listing.pick, self.pick_example)
         on_click(listing.pane.next, self.show_next)
-        on_click(listing.pane.folder, lambda: self.open_folder(self.items[self.chosen][0].folder))
-        on_click(listing.pane.edit, lambda: self.edit(self.items[self.chosen][0]))
-        on_click(listing.pane.mark, self.false_alarm)
+        acts_on_target(listing.pane.folder, lambda rule_id: self.open_folder(self.items[rule_id][0].folder))
+        acts_on_target(listing.pane.edit, lambda rule_id: self.edit(self.items[rule_id][0]))
+        acts_on_target(listing.pane.mark, self.false_alarm)
+        for button in listing.pane.aimed:
+            button.pressed.connect(self._chosen_by_user)  # the mouse does not bring the keyboard along
         listing.table.picked.connect(self.pick)
         listing.table.entered.connect(lambda: listing.pane.folder.setFocus(Qt.TabFocusReason))
         listing.table.reached.connect(listing.show_row)
@@ -351,6 +353,8 @@ class App(QWidget):
         if now is None or not self.isAncestorOf(now) or now in (self.body, listing, listing.table):
             self.ring.follow(None, self)
             return
+        if listing.pane.isAncestorOf(now) and now is not listing.pane.name:  # about to do something with this rule
+            self._chosen_by_user()
         host = next((h for h in (self.body, listing.content) if h and h.isAncestorOf(now)), self)
         self.ring.follow(now, host)
         if host is self.body:
@@ -1210,11 +1214,16 @@ class App(QWidget):
         if self.chosen not in self.items or not self.by_user and self.chosen not in asking:
             self.chosen, self.by_user = asking[0] if asking else None, False
 
+    def _chosen_by_user(self):
+        self.by_user = self.chosen is not None
+
     def _show_chosen(self, rows=None):
         """The table with the chosen rule, the part under it, and the band for those that were not looked at yet."""
         listing, pane = self.listing, self.listing.pane
         focus = self.focusWidget()
-        self.unseen.discard(self.chosen)
+        target = focus.target if focus in pane.aimed else None
+        if self.by_user:  # else the list went there by itself, perhaps unnoticed
+            self.unseen.discard(self.chosen)
         new = [i for i in self.items if i in self.unseen] if not self.quiet else []
         names = "" if not new else self.items[new[0]][0].name
         if len(new) > 1:
@@ -1226,6 +1235,8 @@ class App(QWidget):
         listing.title.show_new.setText(W.SHOW_NEW.format(n=len(new)))
         if self.chosen is None:
             pane.hide()
+            for button in pane.aimed:
+                button.target = None
         else:
             self._show_pane(*self.items[self.chosen])
             pane.show()
@@ -1233,8 +1244,9 @@ class App(QWidget):
         if set(new) - self.told:
             announce(listing.table, text)
         self.told = set(new)
-        if focus and focus is not listing and listing.isAncestorOf(focus) and not focus.isVisibleTo(self):
-            self._focus_rule()
+        if focus and focus is not listing and listing.isAncestorOf(focus) and (
+                not focus.isVisibleTo(self) or focus in pane.aimed and focus.target != target):
+            self._focus_rule()  # never on a button that stands for something else than a moment ago
 
     def _show_pane(self, rule, status, due):
         pane, kind = self.listing.pane, summary.group(status)
@@ -1252,6 +1264,8 @@ class App(QWidget):
         for button, text in ((pane.folder, W.OPEN_FOLDER), (pane.edit, W.EDIT), (pane.mark, W.UNMARK if status.false_alarm else W.MARK)):
             button.setText(text)
             button.setAccessibleName(f"{rule.name} {text}")
+        pane.folder.target = pane.edit.target = rule.id
+        pane.mark.target = status.result_id
         pane.view.setAccessibleName(f"{rule.name} {W.RESULT}")
         pane.mark.setVisible(status.state == PROBLEM and status.phase != flow.EARLY)
         pane.show_step(len(self.look_at), self.look_at.index(rule.id) + 1 if rule.id in self.look_at else None,
@@ -1320,9 +1334,8 @@ class App(QWidget):
         self.unfolded = set()
         self.load_example()
 
-    def false_alarm(self):
-        self.store.toggle_false_alarm(self.items[self.chosen][1].result_id, self.clock.now())
-        self.by_user = True
+    def false_alarm(self, result_id):
+        self.store.toggle_false_alarm(result_id, self.clock.now())
         self.fill_list()
 
     def check_now(self):
