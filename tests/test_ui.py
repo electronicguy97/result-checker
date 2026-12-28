@@ -1222,6 +1222,34 @@ def test_another_file_is_read_before_anything_else_is_done(driver, world, monkey
     assert not driver.app.vars["check_nonempty"].isChecked() and "5행, 열" in driver.all_text()
 
 
+@pytest.mark.parametrize("old,content,kw", [
+    ("묶음.zip", b"PK zip", {"opaque": True}), ("예전.csv", "이름\n가\n", {})], ids=["another kind", "same kind"])
+@pytest.mark.parametrize("change", ["unfold", "fold", "name", "pattern"])
+def test_the_names_of_the_file_before_do_not_get_into_the_rule(driver, world, monkeypatch, old, content, kw, change):
+    """The part with the names is opened, closed or typed in while another file is read."""
+    example = world.write(old, content, at("08:50", 13))
+    driver.app.edit(world.rule(old, name="봇", example=str(example), **kw))
+    driver.settle()
+    if change != "unfold":
+        driver.press(NAMES)
+    path = world.write("매출.csv", rows(5), at("08:50", 13))
+    reading = Reading(driver, monkeypatch)
+    driver.app.use_example(str(path))
+    assert reading.started.wait(5)
+    if change in ("unfold", "fold"):
+        click(driver, driver.find(NAMES))
+    else:
+        getattr(driver.app, change).setText("다른 것.csv")
+    reading.finish()
+    shown = driver.app.name.text(), driver.app.pattern.text(), driver.app.kind.currentText()
+    assert shown == ("봇", "매출.csv", "CSV")
+    driver.click(driver.app.next_buttons[0])
+    assert "매출.csv" in driver.texts()
+    driver.press("저장만 하기")
+    [saved] = world.store.rules()
+    assert (saved.name, saved.pattern, saved.kind, saved.opaque) == ("봇", "매출.csv", "csv", False)
+
+
 def test_another_file_that_fails_to_be_read_does_not_hold_the_page(driver, world, monkeypatch):
     driver.app.edit(word_rule(world))
     driver.settle()

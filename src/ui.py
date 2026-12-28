@@ -871,6 +871,8 @@ class App(QWidget):
     # Each keep_... stores the answers of one part in the draft, or raises Mistake.
 
     def keep_names(self):
+        if self.new_file:  # these are still the names of the file before
+            return
         kind = next(k for k, v in KINDS.items() if v == self.kind.currentText())
         self.draft = flow.with_names(self.draft, self.name.text(), self.pattern.text(), kind, self._sheet(self.sheet))
 
