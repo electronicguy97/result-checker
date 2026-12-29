@@ -2,6 +2,7 @@
 
 import math
 import os
+import sqlite3
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -347,20 +348,15 @@ def shown_result(store, rule, now):
 
 def run_check(store, clock=Clock, notify=None, scheduled=False):
     """Check every rule once. Returns [(rule, state, reason)] recorded by this run."""
-    now = clock.now()
+    now = began = clock.now()
     due = {}
     for rule in store.rules():
         last = store.last_result(rule.id)
         if (window(rule, last and last["deadline"])[0] <= now or _may_be_late(rule, last, now)
                 or _passed_early(store, rule, now)):
             due[rule.id] = (rule, _snapshot_or_empty(rule))
-    unsaid, wait = _unsaid(store, now) if notify else [], SETTLE_SECONDS
     if any(before for _, before in due.values()):
-        if unsaid:  # now, for this check may be stopped, too; and here it does not put off any look
-            begun = clock.monotonic()
-            _unsaid_notice(store, notify, now, unsaid)
-            unsaid, wait = [], max(wait - (clock.monotonic() - begun), 0)
-        clock.sleep(wait)
+        clock.sleep(SETTLE_SECONDS)
         now = clock.now()
 
     recorded, told, told_at = [], 0, clock.monotonic()
@@ -368,7 +364,7 @@ def run_check(store, clock=Clock, notify=None, scheduled=False):
 
     def tell():
         """Notify of what was recorded since the last time. Windows may end a check that takes too long, and what is
-        recorded is not judged again."""
+        recorded is not judged, and so not said, again."""
         nonlocal told, told_at
         new, told, told_at = recorded[told:], len(recorded), clock.monotonic()
         _problem_notice(store, notify, now, [(rule, reason) for rule, state, reason in new if state == PROBLEM])
@@ -385,24 +381,40 @@ def run_check(store, clock=Clock, notify=None, scheduled=False):
             if store.rule(rule.id) != rule:  # deleted or edited during the wait, a notification or another rule
                 continue
             recorded += _settle(store, rule, before, now, clock, until)
+    last_check = _last_check(store) if notify else None
+    store.set("last_check", now.isoformat())
     tell()
-    _unsaid_notice(store, notify, now, unsaid)
-    store.set("last_check", now.isoformat())  # after the notifications: what comes later than this is said again
     if scheduled:
         _alive_notice(store, notify, now)
+    if last_check is not None:
+        _say_unsaid(store, notify, now, last_check, began)
     return recorded
 
 
-def _unsaid(store, now):
-    """[(rule, state, reason)] of what an earlier check recorded but may not have said."""
-    rules = {rule.id: rule for rule in store.rules()}
-    return [(rules[row["rule_id"]], row["state"], row["reason"] if row["deadline"][:10] == str(now.date()) else
-             f"{date_text(datetime.fromisoformat(row['deadline']))} {row['reason']}")
-            for row in store.unsaid(now) if row["rule_id"] in rules]
+def _last_check(store):
+    """When the check before this one got to its end, "" if none did, None if that cannot be read."""
+    try:
+        return store.get("last_check", "")
+    except sqlite3.Error:
+        return None
+
+
+def _say_unsaid(store, notify, now, last_check, began):
+    """Notify of what earlier checks recorded but, being stopped, may not have said. This is the last thing that a check
+    does, and only once last_check is set: whatever becomes of it, nothing else suffers, and nothing is said again and
+    again."""
+    try:
+        rules = {rule.id: rule for rule in store.rules()}
+        unsaid = [(rules[row["rule_id"]], row["state"], row["reason"] if row["deadline"][:10] == str(now.date()) else
+                   f"{date_text(datetime.fromisoformat(row['deadline']))} {row['reason']}")
+                  for row in store.unsaid(last_check, began) if row["rule_id"] in rules]
+        _unsaid_notice(store, notify, now, unsaid)
+    except Exception:  # the list shows it
+        pass
 
 
 def _unsaid_notice(store, notify, now, unsaid):
-    """A single notification, to be through within the ten seconds of the wait."""
+    """One notification for all of it."""
     said, both = [], len({state for _, state, _ in unsaid}) > 1
     _problem_notice(store, lambda *notice: said.append(notice), now, [(r, reason) for r, state, reason in unsaid if state == PROBLEM], both)
     _unknown_notice(store, lambda *notice: said.append(notice), now, [(r, reason) for r, state, reason in unsaid if state == UNKNOWN], both)

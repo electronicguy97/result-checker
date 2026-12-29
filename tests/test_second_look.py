@@ -978,8 +978,8 @@ def test_first_verdicts_are_notified_before_second_looks_begin(world, monkeypatc
     stopped_at(world, monkeypatch, "가.csv")
     assert [title for title, _ in world.notices] == ["문제 있음: 나 외 1건"]
     [(state, _)] = world.check(at("09:06"))
-    assert state == PROBLEM and [title for title, _ in world.notices[1:]] == ["문제 있음: 나 외 1건", "문제 있음: 가"], (
-        "the end of the first check would tell that it had said something")
+    assert state == PROBLEM and [title for title, _ in world.notices[1:]] == ["문제 있음: 가", "문제 있음: 나 외 1건"], (
+        "only the end of the first check would tell that it had said something")
     world.check(at("09:11"))
     release()
     assert [title for title, _ in world.notices[3:]] == ["확인 불가: 라"]
@@ -999,7 +999,7 @@ def test_first_verdicts_that_take_long_are_notified_in_between(world, monkeypatc
         stopped_at(world, patch, "라.csv")
     assert [title for title, _ in world.notices] == ["문제 있음: 가 외 1건"]
     assert len(world.check(at("09:14"))) == 1
-    assert [title for title, _ in world.notices[1:]] == ["문제 있음: 가 외 2건", "문제 있음: 라"], "nothing is lost"
+    assert [title for title, _ in world.notices[1:]] == ["문제 있음: 라", "문제 있음: 가 외 2건"], "nothing is lost"
 
 
 def test_a_check_that_is_stopped_while_it_notifies_says_it_again(world):
@@ -1014,12 +1014,12 @@ def test_a_check_that_is_stopped_while_it_notifies_says_it_again(world):
         engine.run_check(world.store, world, notify)
     assert said == ["문제 있음: 나"]
     assert len(world.check(at("09:06"))) == 1
-    assert [title for title, _ in world.notices] == ["문제 있음: 나", "문제 있음: 가"], "nobody knows whether it was seen"
+    assert [title for title, _ in world.notices] == ["문제 있음: 가", "문제 있음: 나"], "nobody knows whether it was seen"
 
 
 def test_another_check_that_runs_during_a_notification(world, tmp_path):
-    """It finds what is left to do. What the other found is said again, for that one is not at its end; Task Scheduler
-    begins no check while another runs."""
+    """It finds what is left to do, and says nothing of what the other found: that one goes on. (Task Scheduler begins no
+    check while another runs.)"""
     emptied(world, "가", "나")
     new_problems(world, "다")
     other, said, world.time = Store(str(tmp_path / "data")), [], at("09:01")
@@ -1030,7 +1030,7 @@ def test_another_check_that_runs_during_a_notification(world, tmp_path):
             engine.run_check(other, world, notify)
     first = engine.run_check(world.store, world, notify)
     other.close()
-    assert said == ["문제 있음: 다", "문제 있음: 다", "문제 있음: 가 외 1건"] and [state for _, state, _ in first] == [PROBLEM]
+    assert said == ["문제 있음: 다", "문제 있음: 가 외 1건"] and [state for _, state, _ in first] == [PROBLEM]
 
 
 @pytest.mark.parametrize("change,then", [
@@ -1248,29 +1248,27 @@ def test_the_next_check_says_what_a_stopped_one_found(world, monkeypatch):
     assert world.notices == [] and [world.last(rule) is None for rule in world.store.rules()] == [False] * 3 + [True]
     reasons = [world.last(rule)["reason"] for rule in world.store.rules()[:3]]
     assert [state for state, _ in world.check(at("09:16"))] == [UNKNOWN]
-    assert titles(world)[-1] == "확인 불가: 라" and len(world.notices) == 2
-    title, text = world.notices[0]
+    assert titles(world)[0] == "확인 불가: 라" and len(world.notices) == 2
+    title, text = world.notices[1]
     assert all(name in title + text for name in "가나다") and all(reason in text for reason in reasons)
     world.check(at("09:21"))
     assert len(world.notices) == 2, "said once"
 
 
-def test_it_is_said_while_the_check_waits_between_its_two_looks(world, monkeypatch):
-    """So it takes no time, and it is said even if this check is stopped as well."""
+def test_it_is_said_when_everything_else_is_done(world, monkeypatch):
+    """After the verdicts, after last_check, and after what this check has to say itself."""
+    world.store.set("alive_time", "09:00")
     new_problems(world, "가", "나")
     stopped_after(world, monkeypatch, "09:01", "나")
-    judge, seen, said = engine.evaluate, [], []
-    monkeypatch.setattr(engine, "evaluate", lambda rule, *args: (seen.append((rule.name, world.time, len(said))), judge(rule, *args))[1])
+    said, world.time = [], at("09:06")
 
     def notify(title, _):
-        said.append((title, world.time))
+        said.append((title, world.time, world.store.get("last_check"), world.store.get("alive_sent")))
         world.sleep(8)
-    world.time = at("09:06")
-    engine.run_check(world.store, world, notify)
+    engine.run_check(world.store, world, notify, scheduled=True)
     ten = at("09:06") + timedelta(seconds=10)
-    assert said[0] == ("문제 있음: 가", at("09:06")) and [title for title, _ in said] == ["문제 있음: 가", "문제 있음: 나"]
-    assert {(when, told) for name, when, told in seen if name == "나"} == {(ten, 1)}
-    assert world.last()["checked_at"] == ten and world.store.get("last_check") == ten.isoformat()
+    assert [title for title, *_ in said] == ["문제 있음: 나", "결과 확인 도구", "문제 있음: 가"]
+    assert said[-1][1:] == (ten + timedelta(seconds=16), ten.isoformat(), "2026-01-14") and world.last()["checked_at"] == ten
 
 
 def test_without_a_wait_it_is_said_at_the_end(world, monkeypatch):
@@ -1291,8 +1289,8 @@ def test_a_stopped_second_look_is_said_too(world, monkeypatch):
     emptied(world, "가", "나")
     stopped_at(world, monkeypatch, "나.csv")
     assert world.notices == [] and world.last(world.store.rules()[0])["state"] == PROBLEM
-    assert [state for state, _ in world.check(at("09:06"))] == [PROBLEM] and titles(world) == ["문제 있음: 가", "문제 있음: 나"]
-    assert "마감 전 점검에서는 정상이었습니다." in world.notices[0][1]
+    assert [state for state, _ in world.check(at("09:06"))] == [PROBLEM] and titles(world) == ["문제 있음: 나", "문제 있음: 가"]
+    assert "마감 전 점검에서는 정상이었습니다." in world.notices[1][1]
 
 
 def test_a_check_stopped_between_two_notifications_of_one_rule(world):
@@ -1316,26 +1314,118 @@ def test_both_kinds_in_one_notification_have_their_names(world, monkeypatch):
     stopped_after(world, monkeypatch, "09:01", "다")
     reasons = [world.last(rule)["reason"] for rule in world.store.rules()[:2]]
     world.check(at("09:16"))
-    assert world.notices[0] == ("문제 있음: 가, 확인 불가: 나", f"가: {reasons[0]}\n나: {reasons[1]}")
+    assert world.notices[1] == ("문제 있음: 가, 확인 불가: 나", f"가: {reasons[0]}\n나: {reasons[1]}")
 
 
 def test_two_checks_stopped_one_after_the_other(world, monkeypatch):
     new_problems(world, "가", "나", "다")
     stopped_after(world, monkeypatch, "09:01", "나")
     stopped_after(world, monkeypatch, "09:06", "다")
-    assert titles(world) == ["문제 있음: 가"]
+    assert world.notices == []
     world.check(at("09:11"))
-    assert "나" in world.notices[1][1] and titles(world, 2) == ["문제 있음: 다"]
+    assert titles(world) == ["문제 있음: 다", "문제 있음: 가 외 1건"]
     world.check(at("09:16"))
-    assert len(world.notices) == 3
+    assert len(world.notices) == 2
 
 
-def test_checks_that_are_stopped_again_and_again_do_not_repeat_it_all_day(world, monkeypatch):
-    new_problems(world, "가")
+@pytest.mark.parametrize("window", [None, 1])
+def test_checks_that_are_stopped_again_and_again_do_not_repeat_it(world, monkeypatch, window):
+    """Always at the same rule, for a day. window: the first rule looks only at files of the last hour, so that nothing
+    is left to do about it. Once a check gets to its end, it is said, and that once."""
+    world.rule("가.csv", name="가", hours=window)
     world.rule("나.csv", name="나", time="23:00")
-    for minute in range(1, 12 * 60, 20):
+    for minute in range(1, 14 * 60, 20):
         stopped_after(world, monkeypatch, f"{9 + minute // 60}:{minute % 60:02}", "나")
-    assert titles(world) == ["문제 있음: 가"] * 2
+    assert world.notices == [] and world.last(world.store.rules()[0])["state"] == PROBLEM
+    for when in ("22:55", "22:56", "22:57"):
+        world.check(at(when))
+    assert titles(world) == ["확인 불가: 나", "문제 있음: 가"]
+
+
+def test_a_slow_notification_of_an_earlier_problem_does_not_put_off_a_verdict(world, monkeypatch):
+    """The source has its two rows only until 09:06:12."""
+    world.rule("없음_*.csv", name="가")
+    source = world.write("원본.csv", rows(2), at("08:40"), world.other)
+    world.rule("나.csv", name="나", source=str(source))
+    world.write("나.csv", rows(1), at("08:55"))
+    stopped_after(world, monkeypatch, "09:01", "나")
+    world.time, said = at("09:06"), []
+    sleep = world.sleep
+
+    def sleeping(seconds):
+        sleep(seconds)
+        if world.time >= at("09:06") + timedelta(seconds=12):
+            world.write("원본.csv", rows(1), at("09:06"), world.other)
+    world.sleep = sleeping
+    engine.run_check(world.store, world, lambda title, _: (said.append(title), world.sleep(13)))
+    assert world.last()["state"] == PROBLEM and said == ["문제 있음: 나", "문제 있음: 가"]
+    assert world.last()["checked_at"] == at("09:06") + timedelta(seconds=10)
+
+
+@pytest.mark.parametrize("how", ["refused", "slow", "dies"])
+def test_whatever_becomes_of_the_notifications_all_is_judged(world, monkeypatch, how):
+    """Every rule has its verdict at the time at which it has it without an earlier check that was stopped."""
+    new_problems(world, "가", "나", "다")
+    stopped_after(world, monkeypatch, "09:01", "나")
+    tried = []
+
+    def notify(title, _):
+        tried.append(title)
+        if how == "slow":
+            world.sleep(13)
+        else:
+            raise {"refused": OSError, "dies": Stopped}[how]("알림")
+    for when in ("09:06", "09:11", "09:16"):
+        world.time = at(when)
+        try:
+            engine.run_check(world.store, world, notify)
+        except Stopped:
+            assert how == "dies"
+    assert [world.last(rule)["state"] for rule in world.store.rules()] == [PROBLEM] * 3
+    assert {world.last(rule)["checked_at"] for rule in world.store.rules()[1:]} == {at("09:06") + timedelta(seconds=10)}
+    assert tried == ["문제 있음: 나 외 1건", "문제 있음: 가 외 2건" if how == "dies" else "문제 있음: 가"], "and then no more"
+
+
+@pytest.mark.parametrize("broken", ["the search", "the reading of last_check", "the texts"])
+def test_a_failure_to_find_what_was_not_said_changes_nothing_else(world, monkeypatch, broken):
+    world.store.set("alive_time", "09:00")
+    new_problems(world, "가", "나")
+    stopped_after(world, monkeypatch, "09:01", "나")
+    get = world.store.get
+
+    def fail(*_):
+        raise sqlite3.OperationalError("database is locked")
+    if broken == "the search":
+        monkeypatch.setattr(world.store, "unsaid", fail)
+    elif broken == "the texts":
+        monkeypatch.setattr(engine, "_unsaid_notice", fail)
+    else:
+        monkeypatch.setattr(world.store, "get", lambda key, *more: fail() if key == "last_check" else get(key, *more))
+    assert [state for state, _ in world.check(at("09:06"), scheduled=True)] == [PROBLEM]
+    assert titles(world) == ["문제 있음: 나", "결과 확인 도구"]
+    assert get("last_check") == (at("09:06") + timedelta(seconds=10)).isoformat()
+
+
+def test_nothing_earlier_is_said_when_the_end_cannot_be_recorded(world, monkeypatch, tmp_path):
+    """Another program holds the data. As in 0.1.1 the check ends there."""
+    new_problems(world, "가", "나")
+    stopped_after(world, monkeypatch, "09:01", "나")
+    world.store.db.execute("PRAGMA busy_timeout=50")
+    other, put = sqlite3.connect(tmp_path / "data" / "data.db"), world.store.set
+
+    def locked(key, value):
+        other.execute("BEGIN IMMEDIATE")
+        put(key, value)
+    monkeypatch.setattr(world.store, "set", locked)
+    with pytest.raises(sqlite3.OperationalError):
+        world.check(at("09:06"))
+    assert titles(world) == ["문제 있음: 나"] and world.last()["state"] == PROBLEM and world.store.get("last_check") is None
+    other.rollback()
+    other.close()
+    monkeypatch.setattr(world.store, "set", put)
+    assert world.check(at("09:11")) == [] and titles(world, 1) == ["문제 있음: 가 외 1건"]
+    world.check(at("09:16"))
+    assert len(world.notices) == 2
 
 
 @pytest.mark.parametrize("why", ["marked", "deleted"])
@@ -1348,7 +1438,7 @@ def test_what_the_user_dealt_with_is_not_said(world, monkeypatch, why):
     else:
         world.store.delete_rule(first.id, at("09:03"))
     world.check(at("09:06"))
-    assert titles(world) == ["문제 있음: 나", "문제 있음: 다"]
+    assert titles(world) == ["문제 있음: 다", "문제 있음: 나"]
 
 
 def test_a_check_in_the_window_counts_as_seen(world, monkeypatch):
@@ -1360,7 +1450,7 @@ def test_a_check_in_the_window_counts_as_seen(world, monkeypatch):
     assert world.check(at("09:06")) == [] and world.notices == []
 
 
-def test_a_clock_that_was_wrong_does_not_bring_back_old_problems(world):
+def test_a_clock_that_was_wrong_does_not_bring_back_all_old_problems(world):
     rule = world.rule("가_*.csv", name="가")
     for day in (14, 15, 16):
         world.check(at("09:01", day))
@@ -1370,7 +1460,7 @@ def test_a_clock_that_was_wrong_does_not_bring_back_old_problems(world):
     assert world.store.get("last_check") == at("09:30", 14).isoformat()
     world.check(at("17:05", 16))  # and right again
     world.check(at("17:10", 16))
-    assert len(world.notices) == 3 and world.last(rule)["deadline"] == at("09:00", 16)
+    assert len(world.notices) == 4 and world.last(rule)["deadline"] == at("09:00", 16), "the last one, once more"
 
 
 def test_the_first_check_after_an_update(world):
@@ -1386,4 +1476,4 @@ def test_a_problem_of_another_day_has_its_date(world, monkeypatch):
     new_problems(world, "가", "나")
     stopped_after(world, monkeypatch, "09:01", "나")
     world.check(at("08:00", 15))
-    assert world.notices[0] == ("문제 있음: 가", "1월 14일 (수) 가.csv: 빈 파일입니다(0바이트).")
+    assert world.notices[1] == ("문제 있음: 가", "1월 14일 (수) 가.csv: 빈 파일입니다(0바이트).")
