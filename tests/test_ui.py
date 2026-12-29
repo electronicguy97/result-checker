@@ -2,6 +2,7 @@
 
 import io
 import os
+import random
 import re
 import sqlite3
 import subprocess
@@ -24,6 +25,7 @@ import flow
 import theme
 import toast
 import ui
+import widgets
 import windows
 from conftest import at, exclusive_handle
 from test_engine import excel, rows
@@ -782,12 +784,13 @@ def test_checking_again_after_the_deadline(driver, world):
 
 def test_open_folder(driver, world, monkeypatch):
     opened = []
-    monkeypatch.setattr(os, "startfile", opened.append)
+    monkeypatch.setattr(os, "startfile", lambda *how: opened.append(how))
     world.rule("문제_*.csv")
     world.check(at("09:01"))
     driver.show_list()
+    world.folder.with_name(world.folder.name + ".exe").write_bytes(b"")
     driver.press("폴더 열기")
-    assert opened == [str(world.folder)]
+    assert opened == [(str(world.folder) + os.sep, "explore")], "nothing that a program of the same name answers to"
     rule = world.store.rules()[0]
     rule.folder += " 없음"
     world.store.save_rule(rule, world.time, [])
@@ -2179,3 +2182,85 @@ def test_the_open_list_of_a_combo_shows_its_texts(driver, world, size):
         assert view.viewport().width() >= view.sizeHintForColumn(0) > 0, combo.accessibleName()
         combo.hidePopup()
         driver.settle(0.02)
+
+
+# --- long texts ---------------------------------------------------------------------------------------------------
+
+def word_by_word(runs, width):
+    """What wrap must find, looking at every word and, in one longer than a line, at every letter."""
+    lines, line, end = [], [], 0
+    for number, (text, style, gap) in enumerate(runs):
+        measure, start, piece = widgets.metrics(style).horizontalAdvance, end + gap if line else 0, None
+        for i, part in enumerate(text.split("\n")):
+            if i:
+                lines.append([*line, (start, number, piece)])
+                line, start, piece = [], 0, None
+            for word in part.split(" "):
+                trial = word if piece is None else f"{piece} {word}"
+                if start + measure(trial) <= width:
+                    piece = trial
+                    continue
+                if piece is not None:
+                    line.append((start, number, piece))
+                if line:
+                    lines.append(line)
+                line, start = [], 0
+                while measure(word) > width and len(word) > 1:
+                    fits = 1
+                    while measure(word[:fits + 1]) <= width:
+                        fits += 1
+                    lines.append([(0, number, word[:fits])])
+                    word = word[fits:]
+                piece = word
+        line.append((start, number, piece))
+        end = start + measure(piece)
+    return [*lines, line]
+
+
+def test_lines_break_where_they_do_word_by_word(driver):
+    pick = random.Random(3)
+    letters = ["가나다라마바사아자차카타파하", "abcWMil.,:()_-", "0123456789", "가b1 .\\/", ["\u1112\u1161\u11ab", "\u1100\u1173\u11af", "\u1106\u1162"], "😀漢é"]
+
+    def text():
+        kind = pick.choice(letters)
+        words = ("".join(pick.choice(kind) for _ in range(pick.choice([0, 1, 2, 3, 5, 8, 90]))) for _ in range(pick.randrange(25)))
+        return "".join(word + pick.choice([" ", " ", " ", "  ", "\n"]) for word in words)
+    for _ in range(600):
+        runs = tuple((text(), pick.choice(["body", "small", "strong"]), pick.choice([0, 4, 12])) for _ in range(pick.choice([1, 1, 3])))
+        for width in (pick.randrange(1, 120), pick.randrange(120, 900), 1 << 24):
+            assert widgets.wrap(runs, width) == word_by_word(runs, width), (runs, width)
+
+
+@pytest.mark.parametrize("text", ["거래처 금액, " * 4000, "가나다라마" * 6000])
+def test_a_long_text_is_measured_only_a_few_times(driver, monkeypatch, text):
+    """Not again from its beginning for every word or letter, which took most of a minute."""
+    real, measured = widgets.metrics("body"), []
+
+    class Counting:
+        averageCharWidth = real.averageCharWidth
+
+        def horizontalAdvance(self, part):
+            measured.append(len(part))
+            return real.horizontalAdvance(part)
+    monkeypatch.setattr(widgets, "metrics", lambda _: Counting())
+    lines = widgets.wrap(((text, "body", 0),), 611)
+    assert len(lines) > 100 and sum(measured) < 12 * len(text)
+
+
+@pytest.mark.parametrize("names", [[f"거래처 {i}번 금액" for i in range(3000)], ["가나다라마" * 40_000, "금액"]])
+def test_a_table_with_endless_names_of_columns(driver, world, names):
+    """They are shown as far as anybody would read, and kept whole."""
+    path = world.write("표_1.csv", ",".join(names) + "\n" + "1," * (len(names) - 1) + "1\n", at("08:50", 13))
+    driver.example(path)
+    app = driver.app
+    read = next(text for text in driver.visible(widgets.Text) if "1행, 열: " in text.text())
+    assert sum(len(text) for text, *_ in read.runs()) < 31_000 and f"외 {len(names) - 1:,}개" in read.text() or len(names) == 3000
+    whole = [name for name in names if len(name) <= files.EXCEL_CELL_LIMIT]
+    assert app.boxes["columns"].toPlainText() == "\n".join(whole)
+    app.name.setText("표")
+    app.vars["columns"].setChecked(True)
+    driver.press("계속 진행")
+    assert app.page == "confirm" and app.draft.columns == whole
+    driver.press("저장만 하기")
+    [rule] = world.store.rules()
+    assert rule.columns == whole

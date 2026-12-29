@@ -17,6 +17,7 @@ import words as W
 from theme import color, draw_icon, high, metrics, px
 
 SIDE = 16  # the margin of the list
+LONGEST = 30_000  # letters of a text that are shown: a file may have any number of them in one line
 NARROW = 560  # below this width, in letters of the usual size, things go under each other
 
 
@@ -46,32 +47,46 @@ def wrap(runs, width):
     return _wrap(runs, width, theme.scale())
 
 
+def _fitting(text, begin, room, measure, guess):
+    """How many letters of the text from begin on are no wider than room. Measures little more than those."""
+    fits, over, tries = 0, len(text) - begin + 1, 0
+    while over - fits > 1:
+        n = min(max(guess, fits + 1), over - 1)
+        size, tries = measure(text[begin:begin + n]), tries + 1
+        if size <= room:
+            fits = n
+        else:
+            over = n
+        guess = int(n * room / size) + (size <= room) if size > 0 and tries < 5 else min((fits + over) // 2, 2 * fits + 1)
+    return fits
+
+
 @lru_cache(4096)
 def _wrap(runs, width, _):
     lines, line, end = [], [], 0
     for number, (text, style, gap) in enumerate(runs):
-        measure, start, piece = metrics(style).horizontalAdvance, end + gap if line else 0, None
+        measure, start = metrics(style).horizontalAdvance, end + gap if line else 0
+        guess = int(width / metrics(style).averageCharWidth()) + 1
         for i, part in enumerate(text.split("\n")):
             if i:
                 lines.append([*line, (start, number, piece)])
-                line, start, piece = [], 0, None
-            for word in part.split(" "):
-                trial = word if piece is None else f"{piece} {word}"
-                if start + measure(trial) <= width:
-                    piece = trial
-                    continue
-                if piece is not None:
-                    line.append((start, number, piece))
-                if line:
-                    lines.append(line)
                 line, start = [], 0
-                while measure(word) > width and len(word) > 1:
-                    fits = 1
-                    while measure(word[:fits + 1]) <= width:
-                        fits += 1
-                    lines.append([(0, number, word[:fits])])
-                    word = word[fits:]
-                piece = word
+            begin = 0
+            while True:
+                fits = _fitting(part, begin, width - start, measure, guess)
+                if begin + fits == len(part) and (fits or not line or start <= width):
+                    break
+                space = part.rfind(" ", begin, begin + fits + 1) if start <= width else -1
+                if space < 0 and not line:  # a word longer than the line
+                    space = begin + max(fits, 1)
+                    if space == len(part):
+                        break
+                if space >= 0:
+                    line.append((start, number, part[begin:space]))
+                    begin = space + (part[space] == " ")
+                lines.append(line)
+                line, start = [], 0
+            piece = part[begin:]
         line.append((start, number, piece))
         end = start + measure(piece)
     return [*lines, line]
@@ -131,7 +146,10 @@ class Text(QLabel):
         self.update()
 
     def runs(self):
-        return (*(((self.bold, "strong", 0),) if self.bold else ()), (self.text(), self.style_name, px(4)),
+        text = self.text()
+        if len(text) > LONGEST:
+            text = text[:LONGEST] + W.CUT.format(n=len(text) - LONGEST)
+        return (*(((self.bold, "strong", 0),) if self.bold else ()), (text, self.style_name, px(4)),
                 *(((self.word, "strong", px(12)),) if self.word else ()))
 
     def lines(self, width):
@@ -558,7 +576,7 @@ class _Cell(QStyledItemDelegate):
             style = row.style if column == 1 else "body"
             ink = "on_primary" if chosen and theme.contrast() else row.ink if column == 2 else "text"
             room = min(area.right() + 1, table.viewport().width()) - area.x() - 16
-            text = metrics(style).elidedText(index.data(), Qt.ElideRight, room)
+            text = metrics(style).elidedText(index.data()[:max(room, 0) + 1], Qt.ElideRight, room)
             draw_text(painter, text, style, ink, area.x() + 8, area.y(), area.height() - 1)
         painter.restore()
 

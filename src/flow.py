@@ -65,6 +65,16 @@ def when_text(rule):
     return f"{days_text(rule.days)} {rule.time}에 파일을 점검합니다."
 
 
+def listed(items):
+    """The items in a line, or the first of a great many and how many more there are."""
+    room = 25_000
+    for n, item in enumerate(items):
+        room -= len(item)
+        if room < 0 and n:
+            return f"{', '.join(items[:n])} 외 {len(items) - n:,}개"
+    return ", ".join(items)
+
+
 def problem_texts(rule):
     """The switched-on conditions of a rule."""
     bot_errors, own = engine.split_banned(rule.banned)
@@ -72,7 +82,7 @@ def problem_texts(rule):
         rule.check_new and "새 파일 없음",
         rule.check_nonempty and "빈 파일",
         rule.min_rows and f"{rule.min_rows:,}행 미만",
-        rule.columns and "필수 열 없음(" + ", ".join(rule.columns) + ")",
+        rule.columns and "필수 열 없음(" + listed(rule.columns) + ")",
         rule.source and "원본보다 행이 적음",
         rule.words and not rule.opaque and "필수 단어 없음(" + ", ".join(rule.words) + ")",
         bot_errors and not rule.opaque and "AI 봇 오류 문구",
@@ -442,6 +452,7 @@ _CANNOT_TELL = (
     (("사용 중인 파일", "저장하는 중", "잠그고 있음", "바뀌는 중"),
      "파일을 사용 중인 프로그램을 닫고, 봇이 아직 저장하고 있는지 확인하세요."),
     (("내려받지 않은",), "탐색기에서 파일을 이 PC에 내려받으세요."),
+    (("깨진 글자",), "탐색기에서 파일 이름을 바꾸세요. 봇이 만든 이름이면 봇의 설정을 고치세요."),
     (("50MB",), "파일을 직접 열어 확인하세요. 50MB가 넘는 파일은 내용을 점검하지 못합니다."),
     (("압축을 풀면",), "파일을 직접 열어 확인하세요. 압축을 풀면 너무 커지는 파일은 내용을 점검하지 못합니다."),
     (("점검 중 오류",), "파일을 직접 열어 확인하세요. 계속되면 \"수정\"에서 조건을 확인하세요."),
@@ -462,11 +473,23 @@ _CAUSES = (
 )
 
 
+def _without_files(reason):
+    """The reason without the names of files, which are no cause. A name ends with an extension and ": "."""
+    kept, begin = "", 0
+    while (colon := reason.find(":", begin)) >= 0:
+        _, dot, extension = reason[begin:colon].rpartition(".")
+        if dot and re.fullmatch(r"\w+", extension) and reason[colon + 1:colon + 2] == " ":
+            begin = colon + 2
+        else:
+            kept, begin = kept + reason[begin:colon + 1], colon + 1
+    return kept + reason[begin:]
+
+
 def _to_do(reason, ever_normal=True):
     """What to do about a problem or an open question, by its cause."""
     if reason.endswith(_SAME):
         return "봇이 이전 결과를 다시 저장했는지 확인하세요. 내용이 같아도 되는 파일이면 \"수정\"에서 허용하세요."
-    about = re.sub(r"[^:]*\.\w+: ", "", reason)  # a file name is no cause
+    about = _without_files(reason)
     for signs, to_do in _CANNOT_TELL:
         if any(sign in about for sign in signs):
             return to_do

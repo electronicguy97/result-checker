@@ -660,7 +660,7 @@ class App(QWidget):
         elif info["rows"] is None:
             read = W.TEXT_FILE
         else:
-            read = W.TABLE_FILE.format(rows=info["rows"], columns=", ".join(info["header"]) or W.NONE)
+            read = W.TABLE_FILE.format(rows=info["rows"], columns=flow.listed(info["header"]) or W.NONE)
         self.row(page, W.FILE_ROW, 2, line_of(Text(os.path.basename(rule.example)), self.other_file, None),
                  Text(rule.folder, "small", "sub"), *([Text(read, "small", "sub")] if read else []), self.unread_text)
         if self.doubt:
@@ -813,7 +813,7 @@ class App(QWidget):
                           (Text(W.MIN_ROWS_REST + read), 1)),
                   self.error_text("min_rows"),
                   check("columns", W.COLUMNS, bool(rule.columns)),
-                  lines_box("columns", W.COLUMNS_NAME, rule.columns or info["header"], 4),
+                  lines_box("columns", W.COLUMNS_NAME, rule.columns or [h for h in info["header"] if len(h) <= files.EXCEL_CELL_LIMIT], 4),
                   check("source", W.SOURCE, bool(rule.source)),
                   inset(4, line_of(on_click(Button(W.PICK_SOURCE), self.pick_source), self.source_sheet, None),
                         4, self.source_label, self.error_text("source")))
@@ -1383,7 +1383,7 @@ class App(QWidget):
     def open_folder(self, folder):
         if not os.path.isdir(folder):
             raise OSError(f"{W.NO_FOLDER} {folder}")
-        os.startfile(folder)
+        os.startfile(os.path.join(folder, ""), "explore")  # else Windows may take it for a program of the same name
 
     def open_notices(self):
         os.startfile(NOTICE_SETTINGS)

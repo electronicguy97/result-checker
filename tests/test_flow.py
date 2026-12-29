@@ -2,6 +2,8 @@
 
 import ast
 import os
+import random
+import re
 import shutil
 import subprocess
 from dataclasses import fields, replace
@@ -201,6 +203,18 @@ def test_an_old_look_does_not_undo_our_own_switch(world, tasks):
 def test_a_task_switched_off_in_windows_counts_as_off(monkeypatch, code, xml, on):
     monkeypatch.setattr(windows, "_schtasks", lambda *a: type("Done", (), {"returncode": code, "stdout": xml}))
     assert windows.task_enabled("시험용") is on
+
+
+def test_libraries_of_windows_are_not_looked_for(monkeypatch):
+    """By name only those that Windows itself takes from its own folder, wherever a program is."""
+    loaded = []
+    monkeypatch.setattr(windows.ctypes, "WinDLL", lambda name, real=windows.ctypes.WinDLL, **k: (loaded.append(name), real(name, **k))[1])
+    windows.wake_graphics()
+    [graphics] = [name for name in loaded if "dxgi" in name.lower()]
+    assert os.path.isabs(graphics) and os.path.isfile(graphics)
+    source = "".join(path.read_text(encoding="utf-8") for path in Path(windows.__file__).parent.glob("*.py"))
+    by_name = set(re.findall(r"""(?:WinDLL|OleDLL|CDLL|LoadLibrary)\(\s*["']([^"']+)""", source))
+    assert by_name <= {"kernel32", "user32", "shell32", "ole32", "combase"}
 
 
 def test_task_scheduler_is_called_by_its_full_path(tmp_path, monkeypatch):
@@ -499,3 +513,22 @@ def test_a_draft_keeps_the_team_number(world):
     assert (alone.pattern, alone.name) == ("x1.csv", "x1") and flow.name_doubt(alone) == "number"
     assert flow.name_doubt(replace(alone, pattern="x*.csv")) == "", "the user has decided"
     assert world.store.rule(rule.id).pattern == "매출2팀_*.csv"
+
+
+def test_the_names_of_files_are_no_causes():
+    """As the expression below finds them, which takes minutes for a long reason without a name."""
+    slowly = re.compile(r"[^:]*\.\w+: ")
+    pick = random.Random(7)
+    for _ in range(5000):
+        reason = "".join(pick.choice(["a", "가", ".", ":", ": ", " ", ".csv: ", "1", "_", "\n"]) for _ in range(pick.randrange(16)))
+        assert flow._without_files(reason) == slowly.sub("", reason)
+    assert flow._without_files("a.csv: 필수 열이 없습니다. 없는 열: " + "가" * 1_000_000).startswith("필수 열이 없습니다.")
+
+
+def test_a_great_many_columns_are_not_all_shown():
+    columns = [f"거래처 {i}번 금액" for i in range(16_000)]
+    assert flow.listed(columns[:1500]) == ", ".join(columns[:1500]) and flow.listed([]) == ""
+    text = flow.listed(columns)
+    shown = text.count(",") - 1  # the last one is in the number
+    assert len(text) < 40_000 and text == ", ".join(columns[:shown + 1]) + f" 외 {16_000 - shown - 1:,}개"
+    assert flow.listed(["가" * 1_000_000, "나"]) == "가" * 1_000_000 + " 외 1개"
