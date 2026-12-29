@@ -311,6 +311,8 @@ class App(QWidget):
 
     def _open(self, page):
         """Show the parts of the window that belong to this page."""
+        if page != self.page:  # what was asked for on the other page is not wanted any more
+            self.reading = None
         self.refresh_timer.stop()
         self.ring.follow(None, self)
         self.ring.setParent(self)
@@ -580,7 +582,7 @@ class App(QWidget):
 
         def then(info):
             self.unsetCursor()
-            if self.reading is not reading or page == "setup" != self.page:  # left while reading
+            if self.reading is not reading:  # another one was asked for, or the page was left
                 return
             if new:
                 if page == "setup":

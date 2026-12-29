@@ -1728,6 +1728,27 @@ def test_a_reading_that_ends_after_the_page_was_left(driver, world, monkeypatch)
     assert page == "setup" != left == driver.app.page
 
 
+@pytest.mark.parametrize("back", [False, True])
+@pytest.mark.parametrize("what", ["a rule", "a new file"])
+def test_a_reading_begun_in_the_list_is_given_up_with_it(driver, world, monkeypatch, what, back):
+    path = world.write("보고서.csv", rows(5), at("08:50", 13))
+    rule = world.rule("보고서.csv", name="보고서 봇", example=str(path))
+    driver.show_list()
+    reading = Reading(driver, monkeypatch)
+    driver.app.edit(rule) if what == "a rule" else driver.app.use_example(str(path))
+    assert reading.started.wait(5)
+    QTest.mouseClick(driver.app.settings_button, Qt.LeftButton)
+    assert driver.app.page == "settings"
+    if back:
+        QTest.mouseClick(driver.app.back_button, Qt.LeftButton)
+    reading.finish()
+    assert driver.app.page == ("list" if back else "settings")
+    driver.show_list()
+    driver.app.edit(rule)
+    driver.settle()
+    assert driver.app.page == "setup" and driver.app.name.text() == "보고서 봇", "it can be asked for again"
+
+
 @pytest.mark.parametrize("press", ["next", "kind"])
 def test_another_file_is_read_before_anything_else_is_done(driver, world, monkeypatch, press):
     """What the page shows then still belongs to the file before. Answers that do not depend on the file stay."""
