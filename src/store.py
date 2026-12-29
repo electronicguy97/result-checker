@@ -4,7 +4,7 @@ import json
 import os
 import sqlite3
 from dataclasses import asdict, dataclass, field, fields
-from datetime import datetime
+from datetime import datetime, timedelta
 
 DEFAULT_BANNED = ['"$schema"', '"properties"', "PENDING_DELIVERY_NOTICE"]
 
@@ -152,6 +152,18 @@ class Store:
             " accepted_at=excluded.accepted_at" + " WHERE accepted_at IS NULL OR accepted_at<excluded.accepted_at" * keep_later,
             (rule_id, verdict.sha, verdict.file, now.isoformat()),
         )
+
+    def unsaid(self, now):
+        """The problems and unknown results of checks that did not get to their end, and so perhaps to their notifications:
+        only the end of a check sets last_check. Not more than half an hour back from the last sign of one, for a clock that
+        was wrong for a while, or checks that are always stopped, would bring back everything."""
+        latest = self.db.execute(
+            "SELECT max(at) FROM (SELECT waiting_at AS at FROM rules UNION ALL SELECT checked_at FROM results) WHERE at<=?",
+            (now.isoformat(),)).fetchone()[0]
+        return self.db.execute(
+            "SELECT * FROM results WHERE checked_at>? AND checked_at BETWEEN ? AND ? AND state<>'정상'"
+            " AND false_alarm_at IS NULL ORDER BY deadline, id",
+            (self.get("last_check", ""), (_dt(latest) - timedelta(minutes=30)).isoformat(), latest)).fetchall() if latest else []
 
     def note_late(self, result_id, rule_id, reason, verdict, now):
         with self.db:

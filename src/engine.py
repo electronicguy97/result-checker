@@ -354,8 +354,13 @@ def run_check(store, clock=Clock, notify=None, scheduled=False):
         if (window(rule, last and last["deadline"])[0] <= now or _may_be_late(rule, last, now)
                 or _passed_early(store, rule, now)):
             due[rule.id] = (rule, _snapshot_or_empty(rule))
+    unsaid, wait = _unsaid(store, now) if notify else [], SETTLE_SECONDS
     if any(before for _, before in due.values()):
-        clock.sleep(SETTLE_SECONDS)
+        if unsaid:  # now, for this check may be stopped, too; and here it does not put off any look
+            begun = clock.monotonic()
+            _unsaid_notice(store, notify, now, unsaid)
+            unsaid, wait = [], max(wait - (clock.monotonic() - begun), 0)
+        clock.sleep(wait)
         now = clock.now()
 
     recorded, told, told_at = [], 0, clock.monotonic()
@@ -363,7 +368,7 @@ def run_check(store, clock=Clock, notify=None, scheduled=False):
 
     def tell():
         """Notify of what was recorded since the last time. Windows may end a check that takes too long, and what is
-        recorded is not judged, and so not said, again."""
+        recorded is not judged again."""
         nonlocal told, told_at
         new, told, told_at = recorded[told:], len(recorded), clock.monotonic()
         _problem_notice(store, notify, now, [(rule, reason) for rule, state, reason in new if state == PROBLEM])
@@ -380,11 +385,29 @@ def run_check(store, clock=Clock, notify=None, scheduled=False):
             if store.rule(rule.id) != rule:  # deleted or edited during the wait, a notification or another rule
                 continue
             recorded += _settle(store, rule, before, now, clock, until)
-    store.set("last_check", now.isoformat())
     tell()
+    _unsaid_notice(store, notify, now, unsaid)
+    store.set("last_check", now.isoformat())  # after the notifications: what comes later than this is said again
     if scheduled:
         _alive_notice(store, notify, now)
     return recorded
+
+
+def _unsaid(store, now):
+    """[(rule, state, reason)] of what an earlier check recorded but may not have said."""
+    rules = {rule.id: rule for rule in store.rules()}
+    return [(rules[row["rule_id"]], row["state"], row["reason"] if row["deadline"][:10] == str(now.date()) else
+             f"{date_text(datetime.fromisoformat(row['deadline']))} {row['reason']}")
+            for row in store.unsaid(now) if row["rule_id"] in rules]
+
+
+def _unsaid_notice(store, notify, now, unsaid):
+    """A single notification, to be through within the ten seconds of the wait."""
+    said = []
+    _problem_notice(store, lambda *notice: said.append(notice), now, [(r, reason) for r, state, reason in unsaid if state == PROBLEM])
+    _unknown_notice(store, lambda *notice: said.append(notice), now, [(r, reason) for r, state, reason in unsaid if state == UNKNOWN])
+    if said:
+        _notify(store, notify, now, ", ".join(title for title, _ in said), "\n".join(text for _, text in said))
 
 
 def _problem_notice(store, notify, now, problems):

@@ -48,7 +48,7 @@ def becomes_a_problem(world, *expected, when="09:01"):
     assert [title for title, _ in world.notices] == ["문제 있음: 시험"]
     assert row(world)["checked_at"] == world.time.isoformat()
     for later in ("09:06", "09:11", "09:16", "12:05"):
-        assert world.check(at(later)) == []
+        assert at(later) < world.time or world.check(at(later)) == []
     assert len(world.notices) == 1, "said once"
     return reason
 
@@ -978,10 +978,11 @@ def test_first_verdicts_are_notified_before_second_looks_begin(world, monkeypatc
     stopped_at(world, monkeypatch, "가.csv")
     assert [title for title, _ in world.notices] == ["문제 있음: 나 외 1건"]
     [(state, _)] = world.check(at("09:06"))
-    assert state == PROBLEM and [title for title, _ in world.notices[1:]] == ["문제 있음: 가"], "each is said once"
+    assert state == PROBLEM and [title for title, _ in world.notices[1:]] == ["문제 있음: 나 외 1건", "문제 있음: 가"], (
+        "the end of the first check would tell that it had said something")
     world.check(at("09:11"))
     release()
-    assert [title for title, _ in world.notices[2:]] == ["확인 불가: 라"]
+    assert [title for title, _ in world.notices[3:]] == ["확인 불가: 라"]
 
 
 def test_nothing_new_is_no_notification(world):
@@ -997,10 +998,11 @@ def test_first_verdicts_that_take_long_are_notified_in_between(world, monkeypatc
     stopped_at(world, monkeypatch, "라.csv")
     assert [title for title, _ in world.notices] == ["문제 있음: 가 외 1건"]
     monkeypatch.undo()
-    assert len(world.check(at("09:14"))) == 1 and [title for title, _ in world.notices[1:]] == ["문제 있음: 라"]
+    assert len(world.check(at("09:14"))) == 1
+    assert [title for title, _ in world.notices[1:]] == ["문제 있음: 가 외 2건", "문제 있음: 라"], "nothing is lost"
 
 
-def test_a_check_that_is_stopped_while_it_notifies_says_nothing_twice(world):
+def test_a_check_that_is_stopped_while_it_notifies_says_it_again(world):
     emptied(world, "가")
     new_problems(world, "나")
     said, world.time = [], at("09:01")
@@ -1011,11 +1013,13 @@ def test_a_check_that_is_stopped_while_it_notifies_says_nothing_twice(world):
     with pytest.raises(Stopped):
         engine.run_check(world.store, world, notify)
     assert said == ["문제 있음: 나"]
-    assert len(world.check(at("09:06"))) == 1 and [title for title, _ in world.notices] == ["문제 있음: 가"]
+    assert len(world.check(at("09:06"))) == 1
+    assert [title for title, _ in world.notices] == ["문제 있음: 나", "문제 있음: 가"], "nobody knows whether it was seen"
 
 
 def test_another_check_that_runs_during_a_notification(world, tmp_path):
-    """It finds what is left to do; what is said already, or found by the other, is not said again."""
+    """It finds what is left to do. What the other found is said again, for that one is not at its end; Task Scheduler
+    begins no check while another runs."""
     emptied(world, "가", "나")
     new_problems(world, "다")
     other, said, world.time = Store(str(tmp_path / "data")), [], at("09:01")
@@ -1026,7 +1030,7 @@ def test_another_check_that_runs_during_a_notification(world, tmp_path):
             engine.run_check(other, world, notify)
     first = engine.run_check(world.store, world, notify)
     other.close()
-    assert said == ["문제 있음: 다", "문제 있음: 가 외 1건"] and [state for _, state, _ in first] == [PROBLEM]
+    assert said == ["문제 있음: 다", "문제 있음: 다", "문제 있음: 가 외 1건"] and [state for _, state, _ in first] == [PROBLEM]
 
 
 @pytest.mark.parametrize("change,then", [
@@ -1184,7 +1188,8 @@ def test_new_conditions_are_not_for_a_deadline_long_ago(world, monkeypatch):
     assert world.check(at("11:00")) == [] and world.last(rule) == before and world.notices == []
 
 
-def test_a_file_put_right_after_the_next_check_was_seen_before_that(world, monkeypatch):
+@pytest.mark.parametrize("notice", [1, 8])
+def test_a_file_put_right_after_the_next_check_was_seen_before_that(world, monkeypatch, notice):
     """The check of 09:05 sees the file while it is replaced, that of 09:10 finds it empty. Notifications do not make the
     first one so long that the second is left out."""
     [rule] = emptied(world, "비워짐")
@@ -1199,7 +1204,177 @@ def test_a_file_put_right_after_the_next_check_was_seen_before_that(world, monke
         else:
             world.write("비워짐.csv", b"", at("08:58"))
     world.during_wait = replaced
-    runs = every_five_minutes(world, "09:05", 8)
+    runs = every_five_minutes(world, "09:05", notice)
     assert [when for when, _ in runs[:2]] == ["09:05", "09:10"]
     found = world.last(rule)
     assert found["state"] == PROBLEM and "빈 파일입니다(0바이트)" in found["reason"]
+
+
+@pytest.mark.parametrize("seconds,stopped", [(24.6, False), (30, True)])
+def test_a_check_that_comes_near_a_quarter_of_an_hour(world, monkeypatch, seconds, stopped):
+    """35 rules without a file. If it is stopped, the next check says what is not said yet, and some of it again."""
+    missing(world, 35)
+    passed(world, "가.csv")
+    each_takes(world, monkeypatch, seconds)
+    runs = every_five_minutes(world, "09:01", 8)
+    assert (runs[0][1] == 900) == stopped
+    counts = [sum(name in title + text for title, text in world.notices) for name in (f"없음{i:03}" for i in range(35))]
+    assert set(counts) == ({1, 2} if stopped else {1})
+
+
+# --- what a check that was stopped did not say ------------------------------------------------------
+
+def titles(world, since=0):
+    return [title for title, _ in world.notices[since:]]
+
+
+def stopped_after(world, monkeypatch, when, name):
+    """A check at this time that is stopped when it comes to this rule."""
+    judge = engine.evaluate
+
+    def stopping(rule, *args):
+        if rule.name == name:
+            raise Stopped
+        return judge(rule, *args)
+    with monkeypatch.context() as patch, pytest.raises(Stopped):
+        patch.setattr(engine, "evaluate", stopping)
+        world.check(at(when))
+
+
+def test_the_next_check_says_what_a_stopped_one_found(world, monkeypatch):
+    new_problems(world, "가", "나", "다", "라")
+    world.write("나.csv", b"\0\1\2" * 9, at("08:58"))
+    stopped_after(world, monkeypatch, "09:01", "라")
+    assert world.notices == [] and [world.last(rule) is None for rule in world.store.rules()] == [False] * 3 + [True]
+    reasons = [world.last(rule)["reason"] for rule in world.store.rules()[:3]]
+    assert [state for state, _ in world.check(at("09:16"))] == [UNKNOWN]
+    assert titles(world)[-1] == "확인 불가: 라" and len(world.notices) == 2
+    title, text = world.notices[0]
+    assert all(name in title + text for name in "가나다") and all(reason in text for reason in reasons)
+    world.check(at("09:21"))
+    assert len(world.notices) == 2, "said once"
+
+
+def test_it_is_said_while_the_check_waits_between_its_two_looks(world, monkeypatch):
+    """So it takes no time, and it is said even if this check is stopped as well."""
+    new_problems(world, "가", "나")
+    stopped_after(world, monkeypatch, "09:01", "나")
+    judge, seen, said = engine.evaluate, [], []
+    monkeypatch.setattr(engine, "evaluate", lambda rule, *args: (seen.append((rule.name, world.time, len(said))), judge(rule, *args))[1])
+
+    def notify(title, _):
+        said.append((title, world.time))
+        world.sleep(8)
+    world.time = at("09:06")
+    engine.run_check(world.store, world, notify)
+    ten = at("09:06") + timedelta(seconds=10)
+    assert said[0] == ("문제 있음: 가", at("09:06")) and [title for title, _ in said] == ["문제 있음: 가", "문제 있음: 나"]
+    assert {(when, told) for name, when, told in seen if name == "나"} == {(ten, 1)}
+    assert world.last()["checked_at"] == ten and world.store.get("last_check") == ten.isoformat()
+
+
+def test_without_a_wait_it_is_said_at_the_end(world, monkeypatch):
+    """No file is there, so nothing is looked at twice."""
+    for name in "가나다":
+        world.rule(f"{name}_*.csv", name=name)
+    stopped_after(world, monkeypatch, "09:01", "다")
+    judge, said = engine.evaluate, []
+    monkeypatch.setattr(engine, "evaluate", lambda rule, *args: (said.append(len(world.notices)), judge(rule, *args))[1])
+    assert [state for state, _ in world.check(at("09:06"))] == [PROBLEM], "only what it recorded itself"
+    assert set(said) == {0} and world.last()["checked_at"] == at("09:06")
+    assert titles(world) == ["문제 있음: 다", "문제 있음: 가 외 1건"]
+    world.check(at("09:11"))
+    assert len(world.notices) == 2
+
+
+def test_a_stopped_second_look_is_said_too(world, monkeypatch):
+    emptied(world, "가", "나")
+    stopped_at(world, monkeypatch, "나.csv")
+    assert world.notices == [] and world.last(world.store.rules()[0])["state"] == PROBLEM
+    assert [state for state, _ in world.check(at("09:06"))] == [PROBLEM] and titles(world) == ["문제 있음: 가", "문제 있음: 나"]
+    assert "마감 전 점검에서는 정상이었습니다." in world.notices[0][1]
+
+
+def test_a_check_stopped_between_two_notifications_of_one_rule(world):
+    """A problem, and a deadline that was missed before it. The next check says both rather than only the first."""
+    world.rule("가_*.csv", name="가")
+    world.time = at("09:01", 15)
+
+    def notify(title, _):
+        world.notices.append((title, ""))
+        raise Stopped
+    with pytest.raises(Stopped):
+        engine.run_check(world.store, world, notify)
+    assert titles(world) == ["문제 있음: 가"] and world.store.get("last_check") is None
+    assert world.check(at("09:06", 15)) == []
+    assert titles(world, 1) == ["문제 있음: 가, 확인 불가: 가"]
+
+
+def test_two_checks_stopped_one_after_the_other(world, monkeypatch):
+    new_problems(world, "가", "나", "다")
+    stopped_after(world, monkeypatch, "09:01", "나")
+    stopped_after(world, monkeypatch, "09:06", "다")
+    assert titles(world) == ["문제 있음: 가"]
+    world.check(at("09:11"))
+    assert "나" in world.notices[1][1] and titles(world, 2) == ["문제 있음: 다"]
+    world.check(at("09:16"))
+    assert len(world.notices) == 3
+
+
+def test_checks_that_are_stopped_again_and_again_do_not_repeat_it_all_day(world, monkeypatch):
+    new_problems(world, "가")
+    world.rule("나.csv", name="나", time="23:00")
+    for minute in range(1, 12 * 60, 20):
+        stopped_after(world, monkeypatch, f"{9 + minute // 60}:{minute % 60:02}", "나")
+    assert titles(world) == ["문제 있음: 가"] * 2
+
+
+@pytest.mark.parametrize("why", ["marked", "deleted"])
+def test_what_the_user_dealt_with_is_not_said(world, monkeypatch, why):
+    new_problems(world, "가", "나", "다")
+    stopped_after(world, monkeypatch, "09:01", "다")
+    first = world.store.rules()[0]
+    if why == "marked":
+        world.store.toggle_false_alarm(world.last(first)["id"], at("09:03"))
+    else:
+        world.store.delete_rule(first.id, at("09:03"))
+    world.check(at("09:06"))
+    assert titles(world) == ["문제 있음: 나", "문제 있음: 다"]
+
+
+def test_a_check_in_the_window_counts_as_seen(world, monkeypatch):
+    """It says nothing itself, and shows everything in the list. One that did not end has shown nothing yet."""
+    new_problems(world, "가", "나")
+    stopped_after(world, monkeypatch, "09:01", "나")
+    world.time = at("09:03")
+    engine.run_check(world.store, world)
+    assert world.check(at("09:06")) == [] and world.notices == []
+
+
+def test_a_clock_that_was_wrong_does_not_bring_back_old_problems(world):
+    rule = world.rule("가_*.csv", name="가")
+    for day in (14, 15, 16):
+        world.check(at("09:01", day))
+        world.check(at("17:00", day))
+    assert titles(world) == ["문제 있음: 가"] * 3
+    world.check(at("09:30", 14))  # set back
+    assert world.store.get("last_check") == at("09:30", 14).isoformat()
+    world.check(at("17:05", 16))  # and right again
+    world.check(at("17:10", 16))
+    assert len(world.notices) == 3 and world.last(rule)["deadline"] == at("09:00", 16)
+
+
+def test_the_first_check_after_an_update(world):
+    """0.1.1 noted the end of a check before its last notification. What it said is not said again."""
+    world.rule("가_*.csv", name="가")
+    world.check(at("09:01"))
+    assert world.store.get("last_check") == world.last()["checked_at"].isoformat()
+    world.check(at("09:06"))
+    assert len(world.notices) == 1
+
+
+def test_a_problem_of_another_day_has_its_date(world, monkeypatch):
+    new_problems(world, "가", "나")
+    stopped_after(world, monkeypatch, "09:01", "나")
+    world.check(at("08:00", 15))
+    assert world.notices[0] == ("문제 있음: 가", "1월 14일 (수) 가.csv: 빈 파일입니다(0바이트).")
