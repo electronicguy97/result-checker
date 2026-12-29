@@ -882,7 +882,7 @@ def test_first_verdicts_have_no_time_limit(world, monkeypatch):
         world.write(f"{name}.csv", b"", at("08:58"))
     slow(world, monkeypatch, 4)
     assert [state for state, _ in world.check(at("09:01"))] == [PROBLEM] * 3
-    assert [title for title, _ in world.notices] == ["문제 있음: 가", "문제 있음: 나", "문제 있음: 다"]
+    assert [title for title, _ in world.notices] == ["문제 있음: 가 외 1건", "문제 있음: 다"]
 
 
 def many_candidates(world, n=6):
@@ -976,32 +976,12 @@ def test_first_verdicts_are_notified_before_second_looks_begin(world, monkeypatc
     world.rule("라.csv", name="라")
     release = exclusive_handle(world.write("라.csv", rows(5), at("08:58")))
     stopped_at(world, monkeypatch, "가.csv")
-    assert [title for title, _ in world.notices] == ["문제 있음: 나", "문제 있음: 다"]
+    assert [title for title, _ in world.notices] == ["문제 있음: 나 외 1건"]
     [(state, _)] = world.check(at("09:06"))
-    assert state == PROBLEM and [title for title, _ in world.notices[2:]] == ["문제 있음: 가"], "each is said once"
+    assert state == PROBLEM and [title for title, _ in world.notices[1:]] == ["문제 있음: 가"], "each is said once"
     world.check(at("09:11"))
     release()
-    assert [title for title, _ in world.notices[3:]] == ["확인 불가: 라"]
-
-
-def test_every_first_verdict_has_a_notification_of_its_own(world):
-    new_problems(world, "가", "나", "다")
-    release = exclusive_handle(world.write("나.csv", rows(5), at("08:58")))
-    world.check(at("09:01"))  # 가 and 다 are problems, 나 waits
-    release()
-    assert [title for title, _ in world.notices] == ["문제 있음: 가", "문제 있음: 다"]
-    assert [text for _, text in world.notices] == [world.store.last_result(i)["reason"] for i in (1, 3)]
-    world.check(at("09:06"))
-    assert len(world.notices) == 2, "each is said once"
-
-
-def test_a_check_that_is_stopped_has_said_what_it_found(world, monkeypatch):
-    new_problems(world, "가", "나", "다")
-    world.write("나.csv", b"PK\xff\x00", at("08:58"))
-    stopped_at(world, monkeypatch, "다.csv")
-    assert [title for title, _ in world.notices] == ["문제 있음: 가", "확인 불가: 나"]
-    world.check(at("09:06"))
-    assert [title for title, _ in world.notices[2:]] == ["문제 있음: 다"], "nothing twice, nothing left out"
+    assert [title for title, _ in world.notices[2:]] == ["확인 불가: 라"]
 
 
 def test_nothing_new_is_no_notification(world):
@@ -1015,108 +995,9 @@ def test_first_verdicts_that_take_long_are_notified_in_between(world, monkeypatc
     new_problems(world, "가", "나", "다", "라")
     slow(world, monkeypatch, 4)
     stopped_at(world, monkeypatch, "라.csv")
-    assert [title for title, _ in world.notices] == ["문제 있음: 가", "문제 있음: 나", "문제 있음: 다"]
+    assert [title for title, _ in world.notices] == ["문제 있음: 가 외 1건"]
     monkeypatch.undo()
-    assert len(world.check(at("09:14"))) == 1 and [title for title, _ in world.notices[3:]] == ["문제 있음: 라"]
-
-
-def many_missing(world, count, seconds):
-    """So many rules without a file, next to one whose file passed early and is empty by now. Every notification takes
-    so many seconds. Returns the check to run at a time, which returns that last rule and how long it took."""
-    [rule] = emptied(world, "비워짐")
-    for i in range(count):
-        world.rule(f"없음{i:03}_*.csv", name=f"없음{i:03}")
-
-    def check(when):
-        def notify(title, text):
-            world.notices.append((title, text))
-            world.sleep(seconds)
-        started = world.time = at(when)
-        engine.run_check(world.store, world, notify)
-        return rule, (world.time - started).total_seconds()
-    return check
-
-
-def one_takes(world, monkeypatch, seconds):
-    """The first look at the first of them takes so long."""
-    judge, left = engine.evaluate, [seconds]
-
-    def slowly(rule, *args):
-        if rule.name == "없음000" and left:
-            world.sleep(left.pop())
-        return judge(rule, *args)
-    monkeypatch.setattr(engine, "evaluate", slowly)
-
-
-def told(world):
-    """How often each of the rules without a file was in a notification."""
-    text = "\n".join(f"{title}\n{text}" if " 외 " not in title else text for title, text in world.notices)
-    return [text.count(rule.name) for rule in world.store.rules() if rule.name != "비워짐"]
-
-
-@pytest.mark.parametrize("count,seconds,notices", [(38, 8, 6), (301, 1, 32), (3, 8, 4), (12, 1, 13), (1, 60, 2), (115, 8, 6)])
-@pytest.mark.parametrize("when", ["09:01", "09:04", "09:05", "09:14"])
-def test_slow_notifications_leave_time_for_the_second_looks(world, count, seconds, notices, when):
-    """Each first verdict has its own notification until that took half a minute. The others are told together."""
-    rule, took = many_missing(world, count, seconds)(when)
-    after = world.store.last_result(rule.id)
-    assert after["state"] == PROBLEM and "빈 파일입니다(0바이트)" in after["reason"]
-    assert told(world) == [1] * count and len(world.notices) == notices
-    assert world.notices[-1][0] == "문제 있음: 비워짐" and took <= 10 + 30 + 3 * seconds
-    assert world.store.get("last_check") >= at(when).isoformat()
-    del world.notices[:]
-    world.check(world.time + timedelta(minutes=5))
-    assert world.notices == [], "each is said once"
-
-
-def test_a_check_that_is_stopped_among_slow_notifications_leaves_little_unsaid(world, monkeypatch):
-    check, read = many_missing(world, 20, 8), files.read_bytes
-
-    def stop(path):
-        raise Stopped
-    with monkeypatch.context() as patch, pytest.raises(Stopped):
-        patch.setattr(files, "read_bytes", stop)
-        check("09:01")
-    assert told(world) == [1] * 20 and read is files.read_bytes, "all of them before the second look"
-    world.check(at("09:09"))
-    assert told(world) == [1] * 20 and world.notices[-1][0] == "문제 있음: 비워짐"
-
-
-@pytest.mark.parametrize("taking,state", [(4.5, PROBLEM), (4.8, PROBLEM), (5.2, NORMAL)])
-def test_notifications_do_not_use_up_the_five_minutes(world, monkeypatch, taking, state):
-    """A rule takes so many minutes, and four notifications half a minute more: as if they had taken no time."""
-    check = many_missing(world, 5, 8)
-    with monkeypatch.context() as patch:
-        one_takes(world, patch, taking * 60)
-        rule, _ = check("09:01")
-    assert world.store.last_result(rule.id)["state"] == state and told(world) == [1] * 5
-    assert (world.store.second_look_at(rule.id) is None) == (state == NORMAL), "not done: it is open for the next check"
-    if state == NORMAL:
-        assert [found for found, _ in world.check(at("09:11"))] == [PROBLEM]
-
-
-@pytest.mark.parametrize("when,done", [("09:04", False), ("09:09", False), ("09:10", True)])
-def test_notifications_do_not_use_up_the_ten_minutes(world, monkeypatch, when, done):
-    """After them a second look without its turn is given up only by a check that begins ten minutes after the deadline."""
-    check = many_missing(world, 5, 8)
-    with monkeypatch.context() as patch:
-        one_takes(world, patch, 5.5 * 60)
-        rule, _ = check(when)
-    assert world.time > at("09:10"), "with the notifications it is past that"
-    after = world.store.last_result(rule.id)
-    assert ("시간이 모자랐습니다" in after["reason"]) == done and (world.store.second_look_at(rule.id) is not None) == done
-    assert [state for state, _ in world.check(at("09:19"))] == ([] if done else [PROBLEM])
-
-
-@pytest.mark.parametrize("when,state", [(at("09:14") + timedelta(seconds=40), PROBLEM), (at("09:15"), NORMAL)])
-def test_the_fifteen_minutes_count_from_the_beginning_of_a_check(world, when, state):
-    [rule] = emptied(world, "비워짐")
-    for i in range(6):
-        world.rule(f"없음{i}_*.csv", name=f"없음{i}")
-    world.time = when
-    engine.run_check(world.store, world, lambda *notice: (world.notices.append(notice), world.sleep(8)))
-    assert world.store.last_result(rule.id)["state"] == state
-    assert {found["state"] for found in map(world.last, world.store.rules()[1:])} == {PROBLEM if state == PROBLEM else "확인 불가"}
+    assert len(world.check(at("09:14"))) == 1 and [title for title, _ in world.notices[1:]] == ["문제 있음: 라"]
 
 
 def test_a_check_that_is_stopped_while_it_notifies_says_nothing_twice(world):
@@ -1182,11 +1063,12 @@ def test_a_rule_edited_during_a_notification_is_left_to_the_next_check(world):
     assert said == ["문제 있음: 나"] and world.store.second_look_at(rule.id) is None
 
 
-# --- a check every five minutes, but not while another one runs ------------------------------------
+# --- when a file is looked at ---------------------------------------------------------------------
 
-def every_five_minutes(world, first, notice=0, until="09:30"):
+def every_five_minutes(world, first, notice=0, until="09:30", without=()):
     """What Task Scheduler does: a check that would begin while another runs is left out, and after 15 minutes, just when
-    the next one would begin, a check is stopped. Every notification takes so many seconds. Returns when they began, and how long they took."""
+    the next one would begin, a check is stopped. Every notification takes so many seconds. without: checks that the
+    computer sleeps through. Returns when the checks began, and how long they took."""
     slot, runs, sleep, end = at(first), [], world.sleep, None
 
     def sleeping(seconds):
@@ -1200,7 +1082,7 @@ def every_five_minutes(world, first, notice=0, until="09:30"):
         world.sleep(notice)
     world.sleep = sleeping
     while slot < at(until):
-        if world.time < slot:
+        if world.time < slot and f"{slot:%H:%M}" not in without:
             world.time, end = slot, slot + timedelta(minutes=15)
             try:
                 engine.run_check(world.store, world, notify)
@@ -1233,113 +1115,91 @@ def busy_until(world, monkeypatch, when, *paths):
     monkeypatch.setattr(files, "open_shared", lambda path: (check(path), shared(path))[1])
 
 
-@pytest.mark.parametrize("notice", [1, 8])
-def test_a_second_look_left_open_has_another_chance_after_a_check_that_was_left_out(world, monkeypatch, notice):
-    """The file is replaced between the two looks of the first check. Without the notifications that one would end in time
-    for the check of 09:10, where 0.1.1 found it."""
-    many_missing(world, 35, notice)
-    each_takes(world, monkeypatch, 270 / 35)
-    world.write("비워짐.csv", rows(5), at("08:40"))
-    world.during_wait = lambda: world.write("비워짐.csv", b"", at("08:58"))
-    runs = every_five_minutes(world, "09:05", notice)
-    assert [when for when, _ in runs[:2]] == ["09:05", "09:15"] and runs[0][1] > 300
-    after = world.store.last_result(1)
-    assert after["state"] == PROBLEM and "빈 파일입니다(0바이트)" in after["reason"]
-    assert world.notices[-1][0] == "문제 있음: 비워짐" and told(world) == [1] * 35
+def missing(world, count):
+    for i in range(count):
+        world.rule(f"없음{i:03}_*.csv", name=f"없음{i:03}")
 
 
-@pytest.mark.parametrize("why", ["busy", "no time"])
-def test_the_other_chance_is_the_last(world, monkeypatch, why):
-    """What cannot be looked at then does not go on to look like a result that was confirmed."""
-    [rule] = emptied(world, "가")
-    if why == "busy":
-        busy_until(world, monkeypatch, at("10:00"), world.folder / "가.csv")
-    else:
-        monkeypatch.setattr(engine, "SECOND_LOOKS_FOR", -1)
-    assert world.check(at("09:06")) == [] and world.store.second_look_at(rule.id) is None
-    assert world.check(at("09:16")) == []
-    noted = world.store.last_result(rule.id)
-    assert noted["state"] == NORMAL and "마감 때 다시 점검하지 못했습니다." in noted["reason"]
-    assert world.store.second_look_at(rule.id) is not None
-    monkeypatch.undo()
-    assert world.check(at("09:21")) == [] and world.store.last_result(rule.id)["reason"] == noted["reason"]
+@pytest.mark.parametrize("count,seconds,changed", [(33, 24, at("09:15")), (1, 0, at("09:00") + timedelta(seconds=11))])
+def test_a_notification_never_puts_off_the_look_at_the_next_rule(world, monkeypatch, count, seconds, changed):
+    """The source shrinks to what the result has. That was not so when the check got there."""
+    missing(world, count)
+    source = world.write("원본.csv", rows(2), at("08:40"), world.other)
+    rule = world.rule("나.csv", name="나", source=str(source))
+    world.write("나.csv", rows(1), at("08:55"))
+    each_takes(world, monkeypatch, seconds)
+    sleep, plain = world.sleep, world.write
+
+    def sleeping(time):
+        sleep(time)
+        if world.time >= changed:
+            plain("원본.csv", rows(1), changed, world.other)
+    world.sleep = sleeping
+    every_five_minutes(world, "09:01" if seconds else "09:00", 1)
+    found = world.last(rule)
+    assert found["state"] == PROBLEM and "원본" in found["reason"]
+    assert sum("나" in title or "나: " in text for title, text in world.notices) == 1
 
 
-def test_what_was_left_open_is_looked_at_however_late_the_next_check_is(world, monkeypatch):
-    [rule] = emptied(world, "가")
-    busy_until(world, monkeypatch, at("09:08"), world.folder / "가.csv")
-    assert world.check(at("09:06")) == []
-    assert [state for state, _ in world.check(at("14:00"))] == [PROBLEM]
-
-
-def test_a_check_that_comes_too_late_leaves_nothing_open_for_the_next(world):
-    [rule] = emptied(world, "가")
-    before = world.store.last_result(rule.id)
-    for when in ("09:16", "09:21", "14:00"):
-        assert world.check(at(when)) == [] and world.store.last_result(rule.id) == before
-
-
-@pytest.mark.parametrize("again,state", [("09:16", PROBLEM), ("09:35", PROBLEM), ("14:00", UNKNOWN)])
-def test_a_first_verdict_left_open_has_another_chance_too(world, monkeypatch, again, state):
+@pytest.mark.parametrize("then", ["there", "gone"])
+def test_a_first_look_after_a_quarter_of_an_hour_is_a_late_one(world, monkeypatch, then):
     rule = world.rule("가.csv", name="가")
-    path = world.write("가.csv", b"", at("08:50"))
-    busy_until(world, monkeypatch, at("09:12"), path)
-    assert world.check(at("09:06")) == [] and world.store.last_result(rule.id) is None
-    [(found, reason)] = world.check(at(again))
-    assert found == state and ("빈 파일입니다" in reason) == (state == PROBLEM)
+    path = world.write("가.csv", rows(1), at("08:50"))
+    busy_until(world, monkeypatch, at("09:06"), path)
+    assert world.check(at("09:05")) == []
+    if then == "gone":
+        path.unlink()
+    [(state, reason)] = world.check(at("09:25"))
+    assert (state, bool(world.last(rule)["late"])) == ((NORMAL, True) if then == "there" else (UNKNOWN, False))
+    assert then == "there" or reason == "마감 시각에 점검하지 못했습니다."
 
 
-def test_a_long_check_says_what_it_found_before_it_is_stopped(world, monkeypatch):
-    """35 rules at 24.6 seconds each: 0.1.1 got through in 885 seconds. The notifications of single verdicts take longer."""
-    many_missing(world, 35, 8)
-    each_takes(world, monkeypatch, 24.6)
-    runs = every_five_minutes(world, "09:01", 8)
-    assert runs[0][1] < 900 and runs[1][0] == "09:16", "it left the last ones to the next check"
-    assert told(world) == [1] * 35 and {world.last(rule)["state"] for rule in world.store.rules()[1:]} == {PROBLEM}
-    assert world.last(world.store.rules()[0])["reason"] != "08:40 수정, 5행: 비워짐.csv", "found, or noted that it was not looked at"
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_deadline_that_no_check_looked_at_in_time_is_not_judged(world, monkeypatch, stopped):
+    """The check of 09:01 takes long, and the next one is that of 09:21. Whether the first was stopped does not matter."""
+    missing(world, 1)
+    world.rule("뒤.csv", name="뒤", at=at("08:46"), time="09:00")
+    later = world.rule("다음_*.csv", name="다음", at=at("08:46"), time="09:05")
+    each_takes(world, monkeypatch, 301)
+    if stopped:
+        judge = engine.evaluate
+
+        def stopping(rule, *args):
+            if rule.name == "뒤" and world.time < at("09:20"):
+                raise Stopped
+            return judge(rule, *args)
+        monkeypatch.setattr(engine, "evaluate", stopping)
+    world.write("가.csv", rows(1), at("08:50"))
+    every_five_minutes(world, "09:01", without=("09:06", "09:11", "09:16"))
+    assert (world.last(later)["state"], world.last(later)["reason"]) == (UNKNOWN, "마감 시각에 점검하지 못했습니다.")
 
 
-def test_what_cannot_wait_for_the_next_check_is_not_left_to_it(world, monkeypatch):
-    """What the check of 09:14 leaves is too old for another one after that of 09:19, however long that takes."""
-    many_missing(world, 40, 8)
-    each_takes(world, monkeypatch, 10)
-    monkeypatch.setattr(engine, "FIRST_LOOKS_FOR", 60)
-    first, second = every_five_minutes(world, "09:14", 8, until="09:20")
-    assert first[1] < 100 and second[1] > 350
-    assert told(world) == [1] * 40 and {world.last(rule)["state"] for rule in world.store.rules()[1:]} == {PROBLEM}
+def test_new_conditions_are_not_for_a_deadline_long_ago(world, monkeypatch):
+    rule = passed(world, "가.csv", content=rows(1))
+    path = world.write("가.csv", rows(2), at("08:58"))
+    busy_until(world, monkeypatch, at("09:06"), path)
+    assert world.check(at("09:05")) == []
+    before = world.last(rule)
+    edited(world, rule, "09:12", min_rows=3)
+    assert world.check(at("11:00")) == [] and world.last(rule) == before and world.notices == []
 
 
-@pytest.mark.parametrize("notice", [0, 8])
-def test_a_long_check_without_new_problems_gets_to_every_rule(world, monkeypatch, notice):
-    """Only notifications make it longer than it was in 0.1.1. Without them nothing is left out, check after check."""
-    looked = []
-    judge = engine.evaluate
+def test_a_file_put_right_after_the_next_check_was_seen_before_that(world, monkeypatch):
+    """The check of 09:05 sees the file while it is replaced, that of 09:10 finds it empty. Notifications do not make the
+    first one so long that the second is left out."""
+    [rule] = emptied(world, "비워짐")
+    missing(world, 35)
+    good = rows(5)
+    world.write("비워짐.csv", good, at("08:40"))
+    each_takes(world, monkeypatch, 270 / 35)
 
-    def slowly(rule, *args):
-        looked.append(rule.name)
-        world.sleep(200)
-        return judge(rule, *args)
-    for name in "가나다라":
-        world.rule(f"{name}_*.csv", name=name, time="10:00")
-    monkeypatch.setattr(engine, "evaluate", slowly)
-    every_five_minutes(world, "09:01", notice, until="09:02")
-    assert looked == ["가", "나", "다", "라"]
-
-
-def test_a_file_that_takes_minutes_does_not_take_the_others_along(world, monkeypatch):
-    """The check is stopped while it looks at that file. What it found is said by then, and what it did not reach, a
-    deadline of 09:05 included, is judged as in time by the next check, which begins after 09:20."""
-    many_missing(world, 20, 8)
-    for name, time in (("오래", "09:00"), ("뒤", "09:00"), ("다음", "09:05")):
-        world.rule(f"{name}_*.csv", name=name, at=at("08:46"), time=time)
-    judge = engine.evaluate
-
-    def slowly(rule, start, *args):
-        if start < DEADLINE:
-            world.sleep({"오래": 400}.get(rule.name, 25 if rule.name.startswith("없음") else 0))
-        return judge(rule, start, *args)
-    monkeypatch.setattr(engine, "evaluate", slowly)
-    runs = every_five_minutes(world, "09:01", 8)
-    assert runs[0] == ("09:01", 900) and runs[1][0] == "09:21"
-    assert told(world) == [1] * 23 and {world.last(rule)["state"] for rule in world.store.rules()[1:]} == {PROBLEM}
-    assert NOT_SEEN in world.last(world.store.rules()[0])["reason"], "that file took the time of the second look again"
+    def replaced():
+        if world.time >= at("09:12"):
+            world.write("비워짐.csv", good, at("09:12"))
+        else:
+            world.write("비워짐.csv", b"", at("08:58"))
+    world.during_wait = replaced
+    runs = every_five_minutes(world, "09:05", 8)
+    assert [when for when, _ in runs[:2]] == ["09:05", "09:10"]
+    found = world.last(rule)
+    assert found["state"] == PROBLEM and "빈 파일입니다(0바이트)" in found["reason"]
