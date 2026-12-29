@@ -74,7 +74,7 @@ Windows PC에서 AI 봇이나 예약 작업을 돌리고, 결과가 매일 또�
 
 열리는 페이지의 Assets에서 ResultChecker-0.2.0.zip을 받으세요. Source code 파일은 프로그램이 아닙니다.
 
-SHA-256: `4ab7a8737ebbdf47bc6445d82c11d20054c5d6365a8f32a2fca064b931263562` (확인하려면 PowerShell에서 `Get-FileHash 파일이름`)
+SHA-256: `7ece5c5e5d6a732a84fb7b1d5bb3099b548d3fedb156fe2c2aea265ebada2008` (확인하려면 PowerShell에서 `Get-FileHash 파일이름`)
 
 코드 서명이 없어 처음 실행할 때 Windows 경고가 뜹니다. 회사 PC는 담당자 허락을 받고 쓰세요. 설치 방법은 [설치 안내](INSTALL.ko.md)에 있습니다.
 
