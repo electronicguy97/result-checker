@@ -802,7 +802,7 @@ def test_open_folder(driver, world, monkeypatch):
 
 def test_the_settings_have_a_page_of_their_own(driver, world, monkeypatch):
     opened = []
-    monkeypatch.setattr(os, "startfile", opened.append)
+    monkeypatch.setattr(os, "startfile", lambda path, *how: opened.append(path))
     world.rule("a_*.csv")
     driver.show_list()
     driver.press("설정")

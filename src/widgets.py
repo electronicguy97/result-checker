@@ -58,6 +58,10 @@ def _fitting(text, begin, room, measure, guess):
         else:
             over = n
         guess = int(n * room / size) + (size <= room) if size > 0 and tries < 5 else min((fits + over) // 2, 2 * fits + 1)
+    # Korean in parts (NFD): the first letter of a syllable alone is wider than the whole one, which may still fit.
+    while "\u1100" <= text[begin + fits:begin + fits + 1] <= "\u115f" and (more := next(
+            (n for n in (3, 2) if begin + fits + n <= len(text) and measure(text[begin:begin + fits + n]) <= room), 0)):
+        fits += more
     return fits
 
 
@@ -78,6 +82,8 @@ def _wrap(runs, width, _):
                     break
                 space = part.rfind(" ", begin, begin + fits + 1) if start <= width else -1
                 if space < 0 and not line:  # a word longer than the line
+                    # Before a syllable of which the first letter alone did not fit.
+                    fits = next((n - 1 for n in range(max(fits - 2, 2), fits) if measure(part[begin:begin + n]) > width), fits)
                     space = begin + max(fits, 1)
                     if space == len(part):
                         break
