@@ -1310,6 +1310,15 @@ def test_a_check_stopped_between_two_notifications_of_one_rule(world):
     assert titles(world, 1) == ["문제 있음: 가, 확인 불가: 가"]
 
 
+def test_both_kinds_in_one_notification_have_their_names(world, monkeypatch):
+    new_problems(world, "가", "나", "다")
+    world.write("나.csv", b"\0\1\2" * 9, at("08:58"))
+    stopped_after(world, monkeypatch, "09:01", "다")
+    reasons = [world.last(rule)["reason"] for rule in world.store.rules()[:2]]
+    world.check(at("09:16"))
+    assert world.notices[0] == ("문제 있음: 가, 확인 불가: 나", f"가: {reasons[0]}\n나: {reasons[1]}")
+
+
 def test_two_checks_stopped_one_after_the_other(world, monkeypatch):
     new_problems(world, "가", "나", "다")
     stopped_after(world, monkeypatch, "09:01", "나")

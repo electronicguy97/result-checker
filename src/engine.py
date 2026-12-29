@@ -403,23 +403,23 @@ def _unsaid(store, now):
 
 def _unsaid_notice(store, notify, now, unsaid):
     """A single notification, to be through within the ten seconds of the wait."""
-    said = []
-    _problem_notice(store, lambda *notice: said.append(notice), now, [(r, reason) for r, state, reason in unsaid if state == PROBLEM])
-    _unknown_notice(store, lambda *notice: said.append(notice), now, [(r, reason) for r, state, reason in unsaid if state == UNKNOWN])
+    said, both = [], len({state for _, state, _ in unsaid}) > 1
+    _problem_notice(store, lambda *notice: said.append(notice), now, [(r, reason) for r, state, reason in unsaid if state == PROBLEM], both)
+    _unknown_notice(store, lambda *notice: said.append(notice), now, [(r, reason) for r, state, reason in unsaid if state == UNKNOWN], both)
     if said:
         _notify(store, notify, now, ", ".join(title for title, _ in said), "\n".join(text for _, text in said))
 
 
-def _problem_notice(store, notify, now, problems):
+def _problem_notice(store, notify, now, problems, named=False):
     if not problems:
         return
     title = f"문제 있음: {problems[0][0].name}" + (f" 외 {len(problems) - 1}건" if len(problems) > 1 else "")
     # A single problem has its name in the title already.
-    lines = [f"{r.name}: {reason}" for r, reason in problems] if len(problems) > 1 else [problems[0][1]]
+    lines = [f"{r.name}: {reason}" for r, reason in problems] if len(problems) > 1 or named else [problems[0][1]]
     _notify(store, notify, now, title, "\n".join(lines))
 
 
-def _unknown_notice(store, notify, now, unknown):
+def _unknown_notice(store, notify, now, unknown, named=False):
     """One notification, however many deadlines passed while the computer was off."""
     if not unknown:
         return
@@ -427,7 +427,7 @@ def _unknown_notice(store, notify, now, unknown):
     for rule, reason in unknown:
         times[rule.id, rule.name, reason] = times.get((rule.id, rule.name, reason), 0) + 1
     names = {rule.id: rule.name for rule, _ in unknown}
-    lines = [(f"{name}: " if len(names) > 1 else "") + reason + (f" (마감 {n}건)" if n > 1 else "")
+    lines = [(f"{name}: " if len(names) > 1 or named else "") + reason + (f" (마감 {n}건)" if n > 1 else "")
              for (_, name, reason), n in times.items()]
     title = f"확인 불가: {unknown[0][0].name}" + (f" 외 {len(names) - 1}건" if len(names) > 1 else "")
     _notify(store, notify, now, title, "\n".join(lines))
