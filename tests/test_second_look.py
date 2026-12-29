@@ -994,10 +994,10 @@ def test_nothing_new_is_no_notification(world):
 
 def test_first_verdicts_that_take_long_are_notified_in_between(world, monkeypatch):
     new_problems(world, "가", "나", "다", "라")
-    slow(world, monkeypatch, 4)
-    stopped_at(world, monkeypatch, "라.csv")
+    with monkeypatch.context() as patch:
+        slow(world, patch, 4)
+        stopped_at(world, patch, "라.csv")
     assert [title for title, _ in world.notices] == ["문제 있음: 가 외 1건"]
-    monkeypatch.undo()
     assert len(world.check(at("09:14"))) == 1
     assert [title for title, _ in world.notices[1:]] == ["문제 있음: 가 외 2건", "문제 있음: 라"], "nothing is lost"
 

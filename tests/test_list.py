@@ -673,16 +673,16 @@ def test_nothing_moves_while_the_user_is_choosing_something(driver, world, monke
     driver.app.notice = "저장함"
     driver.app.fill_list()
     name = {"button": "mouseButtons", "popup": "activePopupWidget"}[busy]
-    monkeypatch.setattr(QApplication, name, staticmethod(lambda: Qt.LeftButton if busy == "button" else driver.app))
-    becomes(world, rules[0], PROBLEM)
-    driver.press("지금 점검") if busy == "popup" else driver.app.check_now()
-    driver.settle()
-    refresh(driver)
-    driver.tasks.clear()  # switched off outside the window
-    driver.watched()
     listing = driver.app.listing
-    assert listing.saved.isVisible() and not listing.new.isVisible() and not listing.state.isVisible()
-    monkeypatch.undo()
+    with monkeypatch.context() as patch:
+        patch.setattr(QApplication, name, staticmethod(lambda: Qt.LeftButton if busy == "button" else driver.app))
+        becomes(world, rules[0], PROBLEM)
+        driver.press("지금 점검") if busy == "popup" else driver.app.check_now()
+        driver.settle()
+        refresh(driver)
+        driver.tasks.clear()  # switched off outside the window
+        driver.watched()
+        assert listing.saved.isVisible() and not listing.new.isVisible() and not listing.state.isVisible()
     refresh(driver)
     assert listing.state.isVisible() and names(driver)[0] == "나"
 
@@ -926,7 +926,7 @@ def test_nothing_is_refreshed_while_the_window_is_minimized(driver, world, monke
     assert len(driver.said) == 1 and "저장함" not in driver.texts()
 
 
-@pytest.mark.parametrize("away", ["minimized", "behind", "here"])
+@pytest.mark.parametrize("away", ["minimized", "behind", "settings", "form", "here"])
 @pytest.mark.parametrize("large", [False, True])
 def test_a_new_problem_of_the_chosen_rule_while_the_user_was_away(driver, world, monkeypatch, large, away):
     """Its row is chosen, but nobody saw the problem come. The number of problems is the same as before, too."""
@@ -939,13 +939,18 @@ def test_a_new_problem_of_the_chosen_rule_while_the_user_was_away(driver, world,
     assert driver.key(Qt.Key_Return) is listing.pane.folder and app.unseen == set()
     if away == "minimized":
         minimize(driver)
-    elif away == "behind":
-        monkeypatch.setattr(app, "isActiveWindow", lambda: False)
-    becomes(world, a, PROBLEM), becomes(world, b, NORMAL)
-    refresh(driver)
-    if away == "minimized":
-        minimize(driver, False)
-    monkeypatch.undo() if away == "behind" else None
+    elif away in ("settings", "form"):
+        driver.press("설정") if away == "settings" else app.edit(a)
+        driver.settle()
+        assert app.page != "list"
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "isActiveWindow", lambda: away != "behind")
+        becomes(world, a, PROBLEM), becomes(world, b, NORMAL)
+        refresh(driver)
+        if away == "minimized":
+            minimize(driver, False)
+        elif away in ("settings", "form"):
+            driver.press("목록" if away == "settings" else "취소")
     app.fill_list()
     driver.settle(0.02)
     strip = listing.title.show_new if large else listing.new.button
@@ -954,7 +959,8 @@ def test_a_new_problem_of_the_chosen_rule_while_the_user_was_away(driver, world,
         return
     assert driver.under() == ("가", "문제 있음") and app.unseen == {a.id} and strip.isVisible()
     assert driver.said.count("새로 확인이 필요합니다: 가") == 1
-    assert app.focusWidget() is listing.pane.folder and seen(driver, listing.pane.folder)
+    if away in ("minimized", "behind"):
+        assert app.focusWidget() is listing.pane.folder and seen(driver, listing.pane.folder)
     driver.click(strip)
     assert app.unseen == set() and not strip.isVisible() and driver.under()[0] == "가"
 

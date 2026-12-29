@@ -178,7 +178,7 @@ class App(QWidget):
         self.chosen = None  # the rule under the table
         self.by_user = self.looked = False  # whether it stays there, being used, and whether the user looked at it
         self.items = {}  # {id: (rule, status, next deadline)} of the list
-        self.away = False  # whether the window was minimized since the list was filled
+        self.away = False  # whether the window was minimized, or on another page, since the list was filled
         self.looking = None  # the rules that needed a look when the list was filled the last time
         self.unseen, self.told = set(), set()  # those that came since then, until they are looked at; those read aloud
         self.said = ""  # the title that was read aloud
@@ -216,7 +216,7 @@ class App(QWidget):
         on_click(listing.new.button, self.show_new)
         on_click(listing.title.show_new, self.show_new)
         on_click(listing.notices.button, self.open_notices)
-        on_click(listing.pick, self.pick_example)
+        on_click(listing.pick, self.add_rule)
         on_click(listing.pane.next, self.show_next)
         for button, action in ((listing.pane.folder, lambda rule_id: self.open_folder(self.items[rule_id][0].folder)),
                                (listing.pane.edit, lambda rule_id: self.edit(self.items[rule_id][0])),
@@ -313,6 +313,8 @@ class App(QWidget):
         """Show the parts of the window that belong to this page."""
         if page != self.page:  # what was asked for on the other page is not wanted any more
             self.reading = None
+            self.unsetCursor()
+            self.away = self.away or self.page == "list"
         self.refresh_timer.stop()
         self.ring.follow(None, self)
         self.ring.setParent(self)
@@ -392,7 +394,8 @@ class App(QWidget):
 
     def report(self, _, error, trace=None):
         """Whatever goes wrong is said, never swallowed. Also installed as sys.excepthook."""
-        self.unsetCursor()
+        if not self.reading:
+            self.unsetCursor()
         box = QMessageBox(QMessageBox.Critical, NAME, W.ERROR.format(error=error), parent=self)
         box.setTextFormat(Qt.PlainText)
         box.addButton(W.OK, QMessageBox.AcceptRole)
@@ -541,6 +544,7 @@ class App(QWidget):
 
     def add_rule(self):
         self.draft = self.reading = None
+        self.unsetCursor()
         self.pick_example()
 
     def pick_example(self):
@@ -581,9 +585,9 @@ class App(QWidget):
             return info
 
         def then(info):
-            self.unsetCursor()
             if self.reading is not reading:  # another one was asked for, or the page was left
                 return
+            self.unsetCursor()
             if new:
                 if page == "setup":
                     self.keep_what_is_valid()

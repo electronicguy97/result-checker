@@ -192,10 +192,10 @@ def test_the_start_menu_shortcut_comes_and_goes_with_checking(driver, world, tmp
 
     def refuse(*_):
         raise OSError("no")
-    monkeypatch.setattr(toast, "write", refuse)
-    driver.press("자동 점검 켜기")
+    with monkeypatch.context() as patch:
+        patch.setattr(toast, "write", refuse)
+        driver.press("자동 점검 켜기")
     assert driver.app.auto.on and os.listdir(menu) == [], "checking goes on without the shortcut"
-    monkeypatch.undo()
     assert toast.read(shortcut) is None
 
 
@@ -1008,7 +1008,6 @@ def test_a_failure_to_save_leaves_everything_as_it_was(driver, world, monkeypatc
     driver.settle()
     assert app.page == "confirm" and world.store.rules() == [] and may_be_pressed(driver) == {True}
     assert [radio.isChecked() for radio in app.starts] == [False, True] and app.focusWidget() is app.next_buttons[0]
-    monkeypatch.undo()
 
 
 def test_a_test_that_stops_in_between_leaves_nothing_to_the_next(world, monkeypatch):
@@ -1747,6 +1746,51 @@ def test_a_reading_begun_in_the_list_is_given_up_with_it(driver, world, monkeypa
     driver.app.edit(rule)
     driver.settle()
     assert driver.app.page == "setup" and driver.app.name.text() == "보고서 봇", "it can be asked for again"
+
+
+def test_only_the_reading_that_is_waited_for_shows_the_busy_pointer(driver, world, monkeypatch):
+    app, read, go = driver.app, files.read_bytes, {"가.csv": driver.hold(), "나.csv": driver.hold()}
+    paths = [world.write(name, rows(5), at("08:50", 13)) for name in go]
+    rule = world.rule("가.csv", name="가", example=str(paths[0]))
+    monkeypatch.setattr(files, "read_bytes", lambda path: (go[Path(path).name].wait(10), read(path))[1])
+    driver.show_list()
+
+    def busy():
+        return app.cursor().shape() == Qt.WaitCursor
+    app.edit(rule)
+    assert busy()
+    app.add_rule()
+    assert not busy(), "given up, and no file was picked"
+    app.edit(rule)
+    app.show_settings()
+    assert not busy()
+    app.show_list()
+    driver.pick = [paths[1]]
+    app.add_rule()
+    go["가.csv"].set()
+    driver.wait(lambda: driver.pending == 1)
+    assert busy() and app.page == "list", "the other file is still being read"
+    go["나.csv"].set()
+    driver.settle()
+    assert not busy() and app.page == "setup" and app.name.text() == "나"
+
+
+def test_a_rule_deleted_elsewhere_does_not_come_back(driver, world, monkeypatch):
+    """Its form was asked for and left; what is picked in the empty list then is for a new rule."""
+    path = world.write("보고서.csv", rows(5), at("08:50", 13))
+    rule = world.rule("보고서.csv", name="보고서 봇", example=str(path))
+    driver.show_list()
+    reading = Reading(driver, monkeypatch)
+    driver.app.edit(rule)
+    assert reading.started.wait(5)
+    driver.app.show_settings()
+    world.store.delete_rule(rule.id, world.time)
+    driver.app.show_list()
+    reading.finish()
+    other = world.write("새 파일.csv", rows(5), at("08:50", 13))
+    driver.pick = [other]
+    driver.press("결과 파일 선택")
+    assert driver.app.page == "setup" and driver.app.draft.id is None and driver.app.name.text() == "새 파일"
 
 
 @pytest.mark.parametrize("press", ["next", "kind"])
