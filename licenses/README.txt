@@ -13,7 +13,7 @@
 2. Pretendard 1.3.9
    라이선스: SIL Open Font License 1.1 (Pretendard-OFL-1.1.txt)
 
-3. Python 3.13
+3. Python 3.13.17
    라이선스: Python-LICENSE.txt
    Python 안에 들어 있는 다른 코드(expat, libmpdec, zlib 등)의 고지: Python-third-party.txt
 

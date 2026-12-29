@@ -1,0 +1,55 @@
+﻿[English below]
+
+먼저 압축을 푸세요
+==================
+
+압축 파일 안에서 바로 실행하면 열리지 않습니다.
+
+1. 내려받은 압축 파일을 마우스 오른쪽 단추로 누르고 "압축 풀기"를 선택합니다.
+2. 풀린 "결과확인도구" 폴더를 문서 폴더처럼 계속 둘 곳으로 옮깁니다.
+   폴더째 옮기세요. 결과확인도구.exe만 옮기면 열리지 않습니다.
+   자동 점검을 켠 뒤 폴더를 옮기면 자동 점검이 멈춥니다.
+3. "결과확인도구" 폴더의 결과확인도구.exe를 두 번 누릅니다.
+
+처음 열 때 Windows가 "Windows의 PC 보호" 경고를 띄울 수 있습니다.
+서명하지 않은 시제품이기 때문입니다.
+내려받은 곳에 적힌 SHA-256과 압축 파일의 값이 같은지 확인한 뒤,
+믿을 수 있을 때만 "추가 정보"와 "실행"을 누르세요.
+Windows의 스마트 앱 컨트롤이 켜져 있으면 실행되지 않을 수 있습니다.
+회사 PC에서는 담당자의 허락을 먼저 받으세요.
+
+0.1.1이나 0.1.0에서 옮길 때
+---------------------------
+1. 쓰던 프로그램에서 자동 점검을 끄고 창을 닫습니다.
+2. 새 버전을 새 폴더에 풉니다. 쓰던 폴더에 덮어쓰지 마세요.
+3. 새 프로그램을 엽니다. 규칙과 점검 기록은 그대로 남아 있습니다.
+4. 새 프로그램에서 자동 점검을 켭니다. 켜지 않으면 점검하지 않습니다.
+
+라이선스 고지는 licenses 폴더에 있습니다.
+
+
+Unzip this file first
+=====================
+
+The app does not open from inside the zip file.
+
+1. Right-click the downloaded file and choose "Extract All".
+2. Move the "결과확인도구" folder to where you want to keep it, such as Documents.
+   Move the whole folder. 결과확인도구.exe does not open on its own.
+   If you move the folder after turning on automatic checking, the checks stop.
+3. Double-click 결과확인도구.exe in that folder. The app is in Korean.
+
+Windows may say "Windows protected your PC" the first time, because the app is not code-signed.
+Compare the SHA-256 on the download page with that of the zip file, and choose
+"More info" and "Run anyway" only if you trust it.
+With Smart App Control on, it may not run at all.
+On a work PC, ask your IT team first.
+
+Switching from 0.1.1 or 0.1.0
+-----------------------------
+1. In the old app, turn off automatic checking and close the window.
+2. Unzip the new version into a new folder, not over the old one.
+3. Open the new app. Your rules and history are still there.
+4. Turn on automatic checking in the new app. Until you do, nothing is checked.
+
+License notices are in the licenses folder.

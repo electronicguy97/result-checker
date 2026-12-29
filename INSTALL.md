@@ -31,7 +31,16 @@ Automatic checks run every 5 minutes. A file that meets the conditions shows as 
 
 Every day at 18:00 you get a "점검 중" (Checking) notification. If it doesn't come, open the app and look.
 
-## 5. Remove it
+## 5. Switch from 0.1.1
+
+1. Open the old app, turn off automatic checking with the switch at the top right, and close the window.
+2. Unzip the new version into a new folder, not over the old one.
+3. Open `결과확인도구.exe` in the new folder. Your rules and history are still there.
+4. Turn on automatic checking with the switch at the bottom left. Until you do, nothing is checked.
+
+The steps are the same if you come straight from 0.1.0. Delete the old folder once you have seen the new app check. Keep the `%LOCALAPPDATA%\ResultChecker` folder: your rules and history are in it.
+
+## 6. Remove it
 
 1. Turn off automatic checking with the switch at the bottom left. This removes the scheduled task and the Start menu shortcut.
 2. Close the app and delete the `결과확인도구` folder, along with the `licenses` folder, the text file, and the zip that came with it.

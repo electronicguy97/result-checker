@@ -63,6 +63,7 @@ Rules and history are kept in one file on this PC, `%LOCALAPPDATA%\ResultChecker
 - Rules: their names, folder and file paths, and the conditions you set
 - Check history: results and reasons, file names, row counts, words that were found, and file hashes (used to tell whether a file has the same content as an earlier one)
 - Activity log: when a rule was made, changed or deleted and what it said then, and errors in checks and notifications
+- Settings and times: light or dark mode, the time of the "점검 중" (Checking) notification and the day it was last sent, the time of the last check, when automatic checking was turned on, and the last deadline of each rule that was looked at once more
 
 Deleting a rule leaves the rule and its history in this file. To remove everything, turn off automatic checking, close the window, and delete the `%LOCALAPPDATA%\ResultChecker` folder. The [install guide](INSTALL.md) explains how to remove the app as well.
 
@@ -75,6 +76,15 @@ On the page that opens, get ResultChecker-0.2.0.zip under Assets. The "Source co
 SHA-256: `4ab7a8737ebbdf47bc6445d82c11d20054c5d6365a8f32a2fca064b931263562` (to check it, run `Get-FileHash <file>` in PowerShell)
 
 The app isn't code-signed, so Windows shows a warning the first time you run it. On a work PC, ask your IT team first. See the [install guide](INSTALL.md).
+
+## Switching from 0.1.1
+
+1. In the old app, turn off automatic checking and close the window.
+2. Unzip the new version into a new folder, not over the old one.
+3. Open the new app. Your rules and history are still there.
+4. Turn on automatic checking in the new app. Until you do, nothing is checked.
+
+The steps are the same if you come straight from 0.1.0.
 
 ## Feedback
 
