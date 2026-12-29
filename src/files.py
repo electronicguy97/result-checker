@@ -62,6 +62,11 @@ def norm(text):
 
 # --- names -----------------------------------------------------------------
 
+def readable(name):
+    """The name without halves of letters. Windows takes such names; the database, and so a reason, cannot hold them."""
+    return re.sub("[\ud800-\udfff]", "\ufffd", name)
+
+
 def pattern_regex(pattern):
     # Only "*" is special. fnmatch would also treat "[...]" in real file names as a set.
     parts = (re.escape(p) for p in norm(pattern.strip()).split("*"))

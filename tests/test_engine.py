@@ -12,9 +12,11 @@ import pytest
 
 import engine
 import files
+import flow
 from conftest import CREATED, DEADLINE, at, exclusive_handle, state_of
 from store import DEFAULT_BANNED, Rule, Store
 
+NORMAL, PROBLEM, UNKNOWN = engine.NORMAL, engine.PROBLEM, engine.UNKNOWN
 HEAD = "날짜,거래처,매출\n"
 
 
@@ -838,6 +840,35 @@ def test_a_file_that_is_no_table_is_as_before(world):
     world.rule("*.docx", opaque=True)
     world.write("결과.docx", b"PK word", at("08:50"))
     assert world.check(at("09:01")) == [("정상", "08:50 수정: 결과.docx")]
+
+
+BAD = "나_\ud800.csv"  # half of a letter: Windows takes such a name, and the database does not
+
+
+@pytest.mark.parametrize("content", [rows(5), b""])
+def test_a_name_with_half_a_letter_stops_only_its_own_rule(world, content):
+    first = world.rule("가_*.csv", name="가")
+    bad, last = world.rule("나_*.csv", name="나"), world.rule("다_*.csv", name="다")
+    world.write("가_1.csv", rows(5), at("08:50"))
+    world.write(BAD, content, at("08:50"))
+    world.check(at("08:55"))
+    assert "깨진 글자" in world.store.waiting(bad.id)
+    assert sorted(state for state, _ in world.check(at("09:01"))) == [PROBLEM, UNKNOWN]
+    assert [world.last(rule)["state"] for rule in (first, bad, last)] == [NORMAL, UNKNOWN, PROBLEM]
+    assert world.last(bad)["reason"] == "나_\ufffd.csv: 파일 이름에 깨진 글자가 있어 점검하지 못했습니다."
+    assert [title for title, _ in world.notices] == ["문제 있음: 다", "확인 불가: 나"]
+    status = flow.rule_status(world.store, bad, at("09:02"), True)
+    assert (status.state, status.to_do) == (UNKNOWN, "탐색기에서 파일 이름을 바꾸세요. 봇이 만든 이름이면 봇의 설정을 고치세요.")
+
+
+def test_half_a_letter_in_what_is_said_about_a_file(world):
+    """Of a file that is still being written after the deadline, or that is there when the rule is saved."""
+    world.write(BAD, rows(5), at("08:00", 13))
+    rule = world.rule("나_*.csv", name="나")
+    assert [name for name, _ in world.store.known(rule.id).values()] == ["나_\ufffd.csv"]
+    world.during_wait = lambda: world.write(BAD, rows(6), at("09:03"))
+    world.check(at("09:02"))
+    assert world.last(rule) is None and "나_\ufffd.csv: 파일을 저장하는 중입니다." in world.store.waiting(rule.id)
 
 
 def test_real_slow_writer_is_seen_while_the_file_is_still_open(tmp_path):

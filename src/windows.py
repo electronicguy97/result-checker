@@ -75,7 +75,7 @@ def notify(title, text):
 def wake_graphics():
     """Load the graphics driver, as the first window will. Without it that window only comes a little later."""
     factory_id = (ctypes.c_ubyte * 16).from_buffer_copy(bytes.fromhex("78ae0a776ff2ba4da829253c83d1b387"))
-    ctypes.WinDLL("dxgi").CreateDXGIFactory1(factory_id, ctypes.byref(ctypes.c_void_p()))
+    ctypes.WinDLL(system_program("dxgi.dll")).CreateDXGIFactory1(factory_id, ctypes.byref(ctypes.c_void_p()))
 
 
 # --- Task Scheduler ----------------------------------------------------------
@@ -102,7 +102,7 @@ _TASK_XML = """<?xml version="1.0" encoding="UTF-16"?>
 
 
 def system_program(name):
-    """The full path of a program that is part of Windows."""
+    """The full path of a program or library that is part of Windows."""
     folder = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
     if not 0 < ctypes.WinDLL("kernel32").GetSystemDirectoryW(folder, wintypes.MAX_PATH) < wintypes.MAX_PATH:
         raise OSError("Windows의 시스템 폴더를 찾지 못했습니다.")

@@ -239,6 +239,8 @@ def _is_same(data, sha):
 def _judge(rule, name, stat, before, deadline, known, passed=None, source_until=None):
     """The verdict on one file. known: the content that is not new. passed: a fingerprint, from before the rule was
     perhaps edited to read the file in another way. source_until: see check_content."""
+    if (shown := files.readable(name)) != name:
+        return Verdict("unknown", f"{shown}: 파일 이름에 깨진 글자가 있어 점검하지 못했습니다.", file=shown)
     if before.get(name) != stat:
         return Verdict("busy", f"{name}: 파일을 저장하는 중입니다.", file=name)
     try:
@@ -284,7 +286,7 @@ def evaluate(rule, start, deadline, now, before, known):
             break
         if rule.check_new and modified > deadline:
             if now <= deadline + STALL_AFTER and before.get(name) != current[name]:
-                still_moving = name
+                still_moving = files.readable(name)
             continue
         verdict = _judge(rule, name, current[name], before, deadline, _not_new(rule, known))
         if verdict.outcome != "same":
@@ -298,7 +300,8 @@ def evaluate(rule, start, deadline, now, before, known):
         try:
             files.open_shared(os.path.join(rule.folder, newest_first[0])).close()
         except Busy as e:
-            return Verdict("busy", f"{newest_first[0]}: {e}", file=newest_first[0])
+            name = files.readable(newest_first[0])
+            return Verdict("busy", f"{name}: {e}", file=name)
         except Unreadable:
             pass
     missing = f"{deadline:%H:%M}까지 새 파일이 생성되지 않았습니다." if now >= deadline else NO_FILE_YET
@@ -621,7 +624,7 @@ def fingerprint_existing(rule):
     for name in _snapshot_or_empty(rule):
         try:
             data, _ = files.read_bytes(os.path.join(rule.folder, name))
-            found.append((files.fingerprint(data, rule.kind), name))
+            found.append((files.fingerprint(data, rule.kind), files.readable(name)))
         except (Busy, Unreadable):
             continue
     return found
