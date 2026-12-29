@@ -171,16 +171,19 @@ try:
     app.press(main, "저장 후 자동 점검 켜기" if args.task else "저장만 하기")
     until(lambda: rows("SELECT id FROM rules"), "rule saved")
     [rule] = Store(DATA).rules()
-    past = now - datetime.combine(now, datetime.min.time().replace(hour=9, minute=5))
-    no_skip = timedelta() <= past < engine.LATE_RESULT  # the file is then for the deadline before the rule: nothing to skip
-    assert rule.name == "매출" and rule.pattern == "매출_*.csv" and bool(rule.skipped) != no_skip and rule.time == "09:05", rule
+    assert rule.name == "매출" and rule.pattern == "매출_*.csv" and rule.time == "09:05", rule
+    first = rule.created_at.replace(hour=9, minute=5, second=0, microsecond=0)
+    first += timedelta(days=first <= rule.created_at)
+    # A file made up to three hours after a deadline is for that one, and then there is nothing to skip.
+    out = datetime.fromtimestamp(result.stat().st_mtime) > first - timedelta(days=1) + engine.LATE_RESULT
+    assert rule.skipped == (first.isoformat() if out else ""), rule
     print("ok   saved with one answer, at the picked minute; the deadline that is not judged:", rule.skipped or "none")
     if args.task:
         until(task_exists, "task registered")
         says("창을 닫아도 5분마다 점검합니다", 40)
         assert toast.read(toast.Shortcut(str(menu))) == (str(EXE), "ResultChecker.Test", toast.ACTIVATOR)
         until(lambda: rows("SELECT value FROM settings WHERE key='last_check'"), "Task Scheduler runs the exe", 40)
-        says("마감은 판정하지 않습니다", 40)
+        says("마감은 판정하지 않습니다" if out else "첫 마감 전", 40)
         print("ok   Task Scheduler ran the exe")
         shot("5 목록 켜짐")
         subprocess.run([SCHTASKS, "/change", "/tn", TASK, "/disable"], capture_output=True, check=True)
