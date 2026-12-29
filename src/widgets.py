@@ -5,7 +5,7 @@ import ctypes
 from functools import lru_cache
 from math import ceil
 
-from PySide6.QtCore import QAbstractTableModel, QEvent, QItemSelectionModel, QModelIndex, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QAbstractTableModel, QEvent, QItemSelectionModel, QModelIndex, QPoint, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QBoxLayout, QCheckBox, QComboBox, QHeaderView, QLabel,
                                QPushButton, QRadioButton, QScrollArea, QSizePolicy, QStyledItemDelegate, QTableView,
@@ -949,7 +949,20 @@ class ListPage(QWidget):
                 y += height
         return y
 
+    def _shows(self, control):
+        area = control.rect().translated(control.mapTo(self.outer.viewport(), QPoint(0, 0)))
+        return control.isVisible() and self.outer.viewport().rect().contains(area)
+
     def arrange(self):
+        """Everything in its place. A button with the keyboard that could be seen stays in view."""
+        focus = self.window().focusWidget()
+        focus = focus if isinstance(focus, Button) and self.content.isAncestorOf(focus) and self._shows(focus) else None
+        self._arrange()
+        if focus and self.one:
+            QApplication.sendPostedEvents(None, QEvent.LayoutRequest)
+            self.outer.ensureWidgetVisible(focus, 0, 12)
+
+    def _arrange(self):
         width, height, table, pane = self.width(), self.height(), self.table, self.pane
         rows = len(table.model().rows)
         self.empty.setVisible(not rows)

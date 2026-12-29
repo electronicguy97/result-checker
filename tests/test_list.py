@@ -926,6 +926,57 @@ def test_nothing_is_refreshed_while_the_window_is_minimized(driver, world, monke
     assert len(driver.said) == 1 and "저장함" not in driver.texts()
 
 
+@pytest.mark.parametrize("away", ["minimized", "behind", "here"])
+@pytest.mark.parametrize("large", [False, True])
+def test_a_new_problem_of_the_chosen_rule_while_the_user_was_away(driver, world, monkeypatch, large, away):
+    """Its row is chosen, but nobody saw the problem come. The number of problems is the same as before, too."""
+    a, b = judged(world, "가", NORMAL), judged(world, "나", PROBLEM)
+    app, listing = driver.app, driver.app.listing
+    driver.show_list()
+    small(driver) if large else None
+    driver.click_row("가")
+    listing.table.setFocus()
+    assert driver.key(Qt.Key_Return) is listing.pane.folder and app.unseen == set()
+    if away == "minimized":
+        minimize(driver)
+    elif away == "behind":
+        monkeypatch.setattr(app, "isActiveWindow", lambda: False)
+    becomes(world, a, PROBLEM), becomes(world, b, NORMAL)
+    refresh(driver)
+    if away == "minimized":
+        minimize(driver, False)
+    monkeypatch.undo() if away == "behind" else None
+    app.fill_list()
+    driver.settle(0.02)
+    strip = listing.title.show_new if large else listing.new.button
+    if away == "here":
+        assert app.unseen == set() and not strip.isVisible()
+        return
+    assert driver.under() == ("가", "문제 있음") and app.unseen == {a.id} and strip.isVisible()
+    assert driver.said.count("새로 확인이 필요합니다: 가") == 1
+    assert app.focusWidget() is listing.pane.folder and seen(driver, listing.pane.folder)
+    driver.click(strip)
+    assert app.unseen == set() and not strip.isVisible() and driver.under()[0] == "가"
+
+
+def test_the_button_with_the_keyboard_stays_in_view_when_the_page_changes(driver, world):
+    a, b = judged(world, "가", PROBLEM), judged(world, "나", NORMAL)
+    driver.show_list()
+    small(driver)
+    listing, folder = driver.app.listing, driver.app.listing.pane.folder
+    listing.table.setFocus()
+    driver.key(Qt.Key_Return)
+    assert seen(driver, folder)
+    becomes(world, a, PROBLEM, "아주 긴 까닭입니다. " * 40), becomes(world, b, PROBLEM)
+    refresh(driver)
+    assert driver.app.focusWidget() is folder and seen(driver, folder)
+    bar = listing.outer.verticalScrollBar()
+    bar.setValue(0)
+    assert not seen(driver, folder)
+    refresh(driver)
+    assert bar.value() == 0, "the user scrolled away from it"
+
+
 def test_what_came_and_went_while_the_window_was_minimized(driver, world):
     a, b = judged(world, "가", PROBLEM), judged(world, "나", NORMAL)
     driver.show_list()

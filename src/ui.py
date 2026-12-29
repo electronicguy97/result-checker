@@ -178,6 +178,7 @@ class App(QWidget):
         self.chosen = None  # the rule under the table
         self.by_user = self.looked = False  # whether it stays there, being used, and whether the user looked at it
         self.items = {}  # {id: (rule, status, next deadline)} of the list
+        self.away = False  # whether the window was minimized since the list was filled
         self.looking = None  # the rules that needed a look when the list was filled the last time
         self.unseen, self.told = set(), set()  # those that came since then, until they are looked at; those read aloud
         self.said = ""  # the title that was read aloud
@@ -292,6 +293,7 @@ class App(QWidget):
             self.restyle()
         if event.type() == QEvent.WindowStateChange and getattr(self, "page", ""):
             if self.isMinimized():
+                self.away = True
                 self.refresh_timer.stop()
             elif event.oldState() & Qt.WindowMinimized:
                 self.update_page()
@@ -1203,6 +1205,9 @@ class App(QWidget):
                                  min((due for *_, due in items), default=None), now)
         self._choose([i for i, group in groups.items() if group in ("look", *summary.ASKING)])
         look = {i for i, group in groups.items() if group == "look"}
+        if (self.away or not self.isActiveWindow()) and self.looking is not None and self.chosen in look - self.looking:
+            self.looked = False  # the user chose it, but did not see this come
+        self.away = False
         self.unseen = (self.unseen | look - (look if self.looking is None else self.looking)) & look
         self.looking = look
         self.look_at = [i for i in groups if i in look] or [i for i, group in groups.items() if group in summary.ASKING]
