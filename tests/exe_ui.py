@@ -171,8 +171,10 @@ try:
     app.press(main, "저장 후 자동 점검 켜기" if args.task else "저장만 하기")
     until(lambda: rows("SELECT id FROM rules"), "rule saved")
     [rule] = Store(DATA).rules()
-    assert rule.name == "매출" and rule.pattern == "매출_*.csv" and rule.skipped and rule.time == "09:05", rule
-    print("ok   saved with one answer, at the picked minute; this deadline is not judged:", rule.skipped)
+    past = now - datetime.combine(now, datetime.min.time().replace(hour=9, minute=5))
+    no_skip = timedelta() <= past < engine.LATE_RESULT  # the file is then for the deadline before the rule: nothing to skip
+    assert rule.name == "매출" and rule.pattern == "매출_*.csv" and bool(rule.skipped) != no_skip and rule.time == "09:05", rule
+    print("ok   saved with one answer, at the picked minute; the deadline that is not judged:", rule.skipped or "none")
     if args.task:
         until(task_exists, "task registered")
         says("창을 닫아도 5분마다 점검합니다", 40)
