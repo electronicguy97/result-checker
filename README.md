@@ -45,7 +45,7 @@ Tested on one PC only (the Windows 11 PC it was made on). It hasn't been tried o
 - It can't tell whether a chat message, email, or phone notification arrived.
 - It reports missing rows or columns only if you turn on the table conditions.
 - For PDF, Word, and image files, it checks only that the file exists, isn't empty, and is new.
-- A file with exactly the same content as an earlier result doesn't count as new.
+- By default, a file with exactly the same content as an earlier result doesn't count as new. It does if you turn on "내용이 이전과 같아도 새 파일로 인정" (Accept a new file even if its content is the same) in the rule.
 - It tells new files by the time they were last modified. If you edit and save yesterday's file, it counts as a new result.
 - Even if you choose an Excel sheet, whether the file is new is decided by the whole workbook. A change in another sheet counts too.
 - The look after the deadline happens only if a check runs within 15 minutes of it. If the file is gone or can't be read by then, the result stays "정상" (OK) and the reason says so. A file changed after the deadline doesn't change the result either, because the app can't know what it was like at the deadline.
